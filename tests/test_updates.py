@@ -80,9 +80,20 @@ class Check(unittest.TestCase):
         with mock.patch.object(updates, "install_root", return_value=None):
             st = updates.status()
             self.assertFalse(st["can_install"])
-            self.assertIn("Download the new installer", st["reason"])
+            expected = "Download the new installer" if updates.config.PLATFORM == "windows" else "git pull"
+            self.assertIn(expected, st["reason"])
             with self.assertRaises(RuntimeError):
                 updates.start_install()
+
+
+    def test_desktop_app_leaves_updates_to_electron(self):
+        """In the Electron app, electron-updater updates; the backend must not ask GitHub itself."""
+        with mock.patch.object(updates, "DESKTOP", True), mock.patch.object(updates.httpx, "get") as get:
+            st = updates.check(force=True)
+        get.assert_not_called()
+        self.assertTrue(st["desktop"])
+        self.assertIn("busy", st)             # electron/main.js asks this before restarting into an update
+        self.assertIsNone(st["busy"])
 
 
 if __name__ == "__main__":
