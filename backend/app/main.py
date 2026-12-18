@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import Annotated
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -318,6 +319,7 @@ def estimates() -> dict:
     img = _active(image_engine)
     vid = _active(video_engine)
     return {"picture_s": timings.typical(f"image:{img}") if img else None,
+            "picture_fast_s": timings.typical(f"image:{img}:fast") if img else None,
             "clip_s": {q: timings.typical(f"video:{vid}:{q}") if vid else None for q in ("fast", "best")},
             "edit_still_s": timings.typical("edit:still"), "edit_ai_s": timings.typical("edit:ai"),
             "assemble_s": timings.typical("assemble")}
@@ -334,7 +336,10 @@ def tool_options() -> dict:
 
 
 class ImageRequest(BaseModel):
-    prompt: str = Field(min_length=2, max_length=2000)
+    prompt: str = Field("", max_length=2000)
+    # Several prompts at once: one job paints them one after another (on one GPU/CPU that is fastest);
+    # every picture is saved as soon as it is done.
+    prompts: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=50)
     negative: str = Field("", max_length=1000)
     model: str | None = None
     aspect: str = Field("portrait", pattern="^(portrait|square|landscape)$")
@@ -342,13 +347,18 @@ class ImageRequest(BaseModel):
     count: int = Field(1, ge=1, le=4)
     seed: int = -1
     real: bool = True      # Real photo mode: camera-photo look, no AI look (see realism.py)
+    quality: str = Field("fast", pattern="^(fast|best)$")   # fast: no face touch-up / full decoder
 
 
 @app.post("/api/tools/image")
 def tool_image(req: ImageRequest) -> dict:
-    job = jobs.submit("image", f"Image: {req.prompt[:50]}",
-                      lambda j: tools.make_images(j, req.prompt, req.negative, req.model, req.aspect, req.style,
-                                                  req.count, req.seed, req.real))
+    prompts = [p.strip() for p in (req.prompts or [req.prompt]) if len(p.strip()) >= 2]
+    if not prompts:
+        raise HTTPException(422, "Describe the picture (at least 2 characters).")
+    title = f"Image: {prompts[0][:50]}" if len(prompts) == 1 else f"{len(prompts)} images: {prompts[0][:40]}…"
+    job = jobs.submit("image", title,
+                      lambda j: tools.make_images(j, prompts, req.negative, req.model, req.aspect, req.style,
+                                                  req.count, req.seed, req.real, req.quality))
     return job.to_dict()
 
 

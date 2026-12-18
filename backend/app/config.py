@@ -33,6 +33,31 @@ LLM_PORT = int(_env("LLM_PORT", "8421"))
 # Windows: keep engine processes from flashing console windows.
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
+def full_speed(proc) -> None:
+    """Keep Windows 11 from running an engine in "efficiency mode". Processes without a window count as
+    background work, and Windows slows them down (EcoQoS): measured on an i5-4590, a picture step took
+    16-20 s from the app instead of 14 s. Opting out is what video editors and renderers do too.
+    `proc` is a subprocess.Popen, or None for this Python process (the upscaler and face finder run here).
+    Anything going wrong here just leaves the default."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Throttle(ctypes.Structure):          # PROCESS_POWER_THROTTLING_STATE
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+        state = _Throttle(1, 0x1, 0)                 # EXECUTION_SPEED: controlled by us, and off
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        handle = wintypes.HANDLE(int(proc._handle)) if proc is not None else kernel32.GetCurrentProcess()
+        kernel32.SetProcessInformation(handle, 4,                                 # 4 = ProcessPowerThrottling
+                                       ctypes.byref(state), ctypes.sizeof(state))
+    except Exception:
+        pass
+
 # Which engine builds to download. AIIMAGEGEN_PLATFORM overrides it (tests check both catalogs on one PC).
 PLATFORM = _env("PLATFORM", "windows" if os.name == "nt" else "mac" if sys.platform == "darwin" else "linux")
 EXE = ".exe" if PLATFORM == "windows" else ""

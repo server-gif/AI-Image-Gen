@@ -4,8 +4,18 @@ import { api, fmtAbout, post, save, store, type Creation, type Estimates, type T
 import { JobProgress, PageLoading, Segmented, ago, ctrlEnter, fmtSecs, useJob } from "../components/ToolKit";
 import { STYLES } from "./Studio";
 
-type Form = { prompt: string; negative: string; model: string; aspect: string; style: string; count: number; seed: string; real: boolean };
-const EMPTY: Form = { prompt: "", negative: "", model: "", aspect: "portrait", style: "none", count: 1, seed: "", real: true };
+type Quality = "fast" | "best";
+type Form = {
+  prompt: string; negative: string; model: string; aspect: string; style: string; count: number; seed: string; real: boolean;
+  multi: boolean; quality: Quality;
+};
+const EMPTY: Form = {
+  prompt: "", negative: "", model: "", aspect: "portrait", style: "none", count: 1, seed: "", real: true,
+  multi: false, quality: "fast",
+};
+const MAX_PROMPTS = 50;
+/** One prompt per line in "several prompts" mode (blank lines skipped). */
+const splitPrompts = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 2).slice(0, MAX_PROMPTS);
 // Real photo mode doesn't apply to these (they are meant to look drawn or rendered)
 const NON_PHOTO = ["anime", "3d", "watercolor", "comic"];
 const IDEAS = [
@@ -39,13 +49,24 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
 
   const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }));
   const model = form.model && opts?.image_models.some((m) => m.id === form.model) ? form.model : opts?.active.image || "";
+  const prompts = form.multi ? splitPrompts(form.prompt) : form.prompt.trim().length >= 2 ? [form.prompt.trim()] : [];
+  const total = prompts.length * form.count;
+  const perPicture = form.quality === "fast" ? est?.picture_fast_s : est?.picture_s;
+
+  // While pictures are being painted, show each one as soon as it is saved.
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => api<Creation[]>("/api/creations/image").then(setItems).catch(() => {}), 4000);
+    return () => clearInterval(t);
+  }, [running]);
 
   async function generate() {
     setError(null);
     try {
       await run("/api/tools/image", {
-        prompt: form.prompt, negative: form.negative, model, aspect: form.aspect, style: form.style,
-        count: form.count, seed: form.seed.trim() ? Number(form.seed) : -1, real: form.real,
+        ...(form.multi ? { prompts } : { prompt: prompts[0] ?? form.prompt }),
+        negative: form.negative, model, aspect: form.aspect, style: form.style, count: form.count,
+        seed: form.seed.trim() ? Number(form.seed) : -1, real: form.real, quality: form.quality,
       });
     } catch (e: any) {
       if (e.message !== "Cancelled") setError(e.message);
@@ -61,7 +82,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
   }
 
   const reuse = (c: Creation) => set({ prompt: c.prompt || "", negative: c.negative || "", model: c.model || "",
-    aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true });
+    aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true, multi: false });
 
   if (!opts) return <PageLoading title="Image" subtitle="Describe a picture and your PC paints it. Nothing leaves your computer." error={error} />;
   if (!opts.image_models.length) {
@@ -88,10 +109,22 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
 
       <div className="tool">
         <aside className="card tool-form">
-          <label className="lbl">Describe the image</label>
-          <textarea rows={5} value={form.prompt} placeholder="e.g. A tea garden in Assam at sunrise, mist over the hills"
+          <div className="row between">
+            <label className="lbl">{form.multi ? "Prompts (one picture idea per line)" : "Describe the image"}</label>
+            <label className="toggle small">
+              <input type="checkbox" checked={form.multi} onChange={(e) => set({ multi: e.target.checked })} />
+              <span>Several prompts</span>
+            </label>
+          </div>
+          <textarea rows={form.multi ? 8 : 5} value={form.prompt}
+            placeholder={form.multi
+              ? "A tea garden in Assam at sunrise, mist over the hills\nA red vintage scooter on a Goa beach road\nA lighthouse at night under a starry sky"
+              : "e.g. A tea garden in Assam at sunrise, mist over the hills"}
             onChange={(e) => set({ prompt: e.target.value })}
-            onKeyDown={ctrlEnter(generate, !!form.prompt.trim() && !!model && !running)} />
+            onKeyDown={ctrlEnter(generate, prompts.length > 0 && !!model && !running)} />
+          {form.multi && prompts.length > 0 && (
+            <p className="muted tiny">{prompts.length} prompt{prompts.length > 1 ? "s" : ""} · they are painted one after another and each picture appears as soon as it is ready.</p>
+          )}
           {!form.prompt && (
             <div className="chips tight">
               {IDEAS.map((i) => <button key={i} className="chip" onClick={() => set({ prompt: i })}>{i.split(",")[0]}</button>)}
@@ -127,10 +160,21 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
           <p className="muted tiny">
             {NON_PHOTO.includes(form.style)
               ? "Off for drawn styles. Pick As written, Cinematic or Photo to use it."
-              : "Natural skin, real lighting, a face touch-up and film grain. Works with every model; takes about twice as long."}
+              : form.quality === "best"
+                ? "Natural skin, real lighting, a face touch-up and film grain. Works with every model; takes about twice as long."
+                : "Natural skin, real lighting and film grain. Choose Best quality below for the face touch-up too."}
           </p>
 
-          <label className="lbl">How many</label>
+          <label className="lbl">Speed</label>
+          <Segmented<Quality> value={form.quality} onChange={(quality) => set({ quality })}
+            options={[["fast", "Fast"], ["best", "Best quality"]]} />
+          <p className="muted tiny">
+            {form.quality === "fast"
+              ? "Skips the slow extras (face touch-up, full-detail decoding). Several times quicker on PCs without a graphics card."
+              : "Adds a face touch-up and full-detail decoding. Slower, best for portraits."}
+          </p>
+
+          <label className="lbl">{form.multi ? "Pictures per prompt" : "How many"}</label>
           <Segmented value={form.count} onChange={(count) => set({ count })} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} />
 
           <details className="adv">
@@ -142,12 +186,12 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
           </details>
 
           {running ? <JobProgress job={job} onCancel={cancel} /> : (
-            <button className="btn primary big full" disabled={!form.prompt.trim() || !model} onClick={generate} title="Ctrl+Enter">
-              <Wand2 size={18} /> Create {form.count > 1 ? `${form.count} images` : "image"}
+            <button className="btn primary big full" disabled={!prompts.length || !model} onClick={generate} title="Ctrl+Enter">
+              <Wand2 size={18} /> Create {total > 1 ? `${total} images` : "image"}
             </button>
           )}
-          {est?.picture_s != null && model === opts?.active.image && (
-            <p className="muted tiny">About {fmtAbout(est.picture_s).replace("about ", "")} per picture on this PC{form.count > 1 ? `, ${fmtAbout(est.picture_s * form.count)} for ${form.count}` : ""}.</p>
+          {perPicture != null && model === opts?.active.image && (
+            <p className="muted tiny">About {fmtAbout(perPicture).replace("about ", "")} per picture on this PC{total > 1 ? `, ${fmtAbout(perPicture * total)} for ${total}` : ""}.</p>
           )}
         </aside>
 

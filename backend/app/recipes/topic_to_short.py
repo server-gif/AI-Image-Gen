@@ -186,6 +186,8 @@ def _voice(d: Path, i: int, text: str, voice: str, speed: float) -> float:
 
 
 def _paint(job: Job, d: Path, i: int, prompt: str, style: str, seed: int, on_progress) -> None:
+    from ..engines.image import ensure_boost
+    ensure_boost(lambda s: job.update(None, s), lambda: job.cancelled)   # CPU fast mode etc., fetched once
     tmp = d / f"scene_{i+1:02d}.tmp.png"
     if style == "photoreal":       # Photo style = Real photo mode (camera look, no AI look)
         from .. import realism

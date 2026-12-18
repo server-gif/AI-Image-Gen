@@ -251,9 +251,30 @@ _QWEN3VL_4B = FileSpec(_hf("Qwen/Qwen3-VL-4B-Instruct-GGUF", "Qwen3VL-4B-Instruc
                        "models/encoders/Qwen3VL-4B-Instruct-Q4_K_M.gguf", 2382)
 
 
+_ESRGAN_ZIP = ("https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/"
+               "real_esrgan_general_x4v3/releases/v0.69.0/real_esrgan_general_x4v3-onnx-float.zip")
+
+# Small helpers every picture uses (paths as engines/image.py, realism.py and upscale.py expect them):
+# without the LCM-LoRA and TAESD a CPU paints 25 full steps (~30 min per picture on a 4-core i5 instead
+# of ~1-2 min); YuNet finds faces for Real photo's touch-up; Real-ESRGAN sharpens pictures.
+IMG_BOOST = Component(
+    "img-boost", "engine", "tool", "Picture speed-up and photo finish",
+    "Paints pictures many times faster on PCs without a graphics card (LCM-LoRA + TAESD), finds faces "
+    "for Real photo's touch-up (YuNet) and sharpens pictures (Real-ESRGAN). Downloaded automatically.",
+    [FileSpec(_hf("latent-consistency/lcm-lora-sdv1-5", "pytorch_lora_weights.safetensors"),
+              "models/fast/lcm-lora-sd15.safetensors", 129),
+     FileSpec(_hf("madebyollin/taesd", "diffusion_pytorch_model.safetensors"), "models/fast/taesd.safetensors", 10),
+     FileSpec("https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/"
+              "face_detection_yunet_2023mar.onnx", "models/fast/face_yunet.onnx", 1),
+     FileSpec(_ESRGAN_ZIP, "models/_dl/esrgan.zip", 5, extract_to="models/upscale",
+              members=("real_esrgan_general_x4v3.onnx", "real_esrgan_general_x4v3.data"))],
+    "OpenRAIL++ (LCM-LoRA), MIT (TAESD), Apache-2.0 (YuNet), BSD-3-Clause (Real-ESRGAN)")
+
+
 CATALOG: list[Component] = [
     # ---------------- engines (builds for this system) ----------------
     *_engines(),
+    IMG_BOOST,
     # ================= models =================
     # ---- text (write scripts, chat) ----
     *[_llm(*a) for a in [
@@ -679,7 +700,7 @@ def engine_for(category: str, backend: str) -> str | None:
 
 def recommended_set(hw: dict) -> list[str]:
     backend = hw["backend"]
-    ids = [engine_for("llm", backend), engine_for("image", backend), "tts-kokoro", "img-dreamshaper8"]
+    ids = [engine_for("llm", backend), engine_for("image", backend), "img-boost", "tts-kokoro", "img-dreamshaper8"]
     ids = [i for i in ids if i]
     vram = hw.get("vram_mb", 0) if backend != "cpu" else 0
     if vram >= 3500 or hw.get("ram_gb", 0) >= 16:

@@ -121,6 +121,7 @@ class LLMEngine:
                    "--jinja", "-t", str(max(1, hw["cores"]))]
             self.proc = subprocess.Popen(cmd, cwd=exe.parent, stdout=log, stderr=subprocess.STDOUT,
                                          creationflags=config.NO_WINDOW)
+            config.full_speed(self.proc)
             self.model_id, self.backend = model_id, backend
             deadline = time.time() + 300
             while time.time() < deadline:

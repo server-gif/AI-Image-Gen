@@ -38,6 +38,24 @@ def cpu_fast(comp: catalog.Component, backend: str) -> bool:
     return backend == "cpu" and comp.meta.get("arch") == "sd15" and LCM_LORA.exists() and TAESD.exists()
 
 
+def ensure_boost(on_stage: Callable[[str], None] | None = None,
+                 is_cancelled: Callable[[], bool] | None = None) -> bool:
+    """Make sure the picture helpers (catalog.IMG_BOOST: CPU fast mode, face finder, upscaler) are on disk,
+    downloading them once if needed (~145 MB). Never fails a picture: without them it is just slower."""
+    from ..downloads import downloads
+    comp = catalog.IMG_BOOST
+    if comp.is_installed():
+        return True
+    t = downloads.start(comp)
+    while t["status"] in ("queued", "downloading", "extracting"):
+        if is_cancelled and is_cancelled():
+            raise Cancelled()
+        if on_stage and t.get("total"):
+            on_stage(f"Getting fast mode ready, one time only ({int(100 * t['done'] / t['total'])}%)")
+        time.sleep(0.5)
+    return comp.is_installed()
+
+
 def fit_pixels(w: int, h: int, max_pixels: int = CPU_MAX_PIXELS, step: int = 64) -> tuple[int, int]:
     """Shrink (w, h) to at most max_pixels, keeping the shape, in multiples of `step`."""
     if w * h <= max_pixels:
@@ -75,9 +93,13 @@ class ImageEngine:
                  height: int | None = None, steps: int | None = None, cfg: float | None = None,
                  seed: int = -1, model_id: str | None = None,
                  on_progress: Callable[[float], None] | None = None,
-                 is_cancelled: Callable[[], bool] | None = None, real: bool = False) -> Path:
+                 is_cancelled: Callable[[], bool] | None = None, real: bool = False,
+                 quality: str = "best") -> Path:
         """`real`: Real photo mode (see realism.py): the caller passes the realism prompts; here the
-        negative prompt is honoured in CPU fast mode too, and the photo finish is applied."""
+        negative prompt is honoured in CPU fast mode too, and the photo finish is applied.
+        `quality` "fast" skips the slow extras (face touch-up, full-size decoder, guidance 1.5 on CPU):
+        on a 4-core CPU a Real photo takes about a third of the time, still with the photo prompts."""
+        fast = quality == "fast"
         hw = hardware.detect()
         exe, backend = catalog.engine_exe("image", hw["backend"])
         comp = catalog.get(model_id or self.default_model())
@@ -92,9 +114,9 @@ class ImageEngine:
         # Real photo on CPU: the full VAE decodes the picture (TAESD leaves blotchy skin and soft eyes,
         # the first things that make a picture look AI-made). Measured ~+60 s on an i5-4590.
         cmd = self._cmd(exe, comp, backend, hw, prompt, negative, width, height, seed, out,
-                        steps, cfg, real, tiny_decoder=not real)
+                        steps, cfg, real and not fast, tiny_decoder=fast or not real)
         t0 = time.monotonic()
-        faces = real and realism.can_fix_faces()
+        faces = real and not fast and realism.can_fix_faces()
         hires = upscale.available() and max(width, height) < UPSCALE_BELOW
         # progress slices: painting, then face detailer, then upscaling (~10 s, so a thin slice)
         paint_end = 0.65 if faces else (0.93 if hires else 1.0)
@@ -109,7 +131,7 @@ class ImageEngine:
                             strength=realism.UPSCALE_STRENGTH if real else 1.0)
         if real:
             realism.photo_finish(path, seed)
-        timings.record(f"image:{comp.id}", time.monotonic() - t0)   # whole wait: engine start, load, paint
+        timings.record(f"image:{comp.id}" + (":fast" if fast else ""), time.monotonic() - t0)   # whole wait
         return path
 
     def _cmd(self, exe: Path, comp: catalog.Component, backend: str, hw: dict, prompt: str, negative: str,
@@ -189,6 +211,7 @@ def _run_sd(cmd: list[str], exe: Path, out: Path, what: str,
     phase = [0]
     proc = subprocess.Popen(cmd, cwd=exe.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             creationflags=config.NO_WINDOW)
+    config.full_speed(proc)
     tail = b""
     assert proc.stdout
     with open(log, "ab") as fh:

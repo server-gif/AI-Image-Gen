@@ -17,6 +17,8 @@ os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.g
 
 import uvicorn  # noqa: E402  (after the stdout fix so uvicorn's log handlers pick up the log file)
 
+config.full_speed(None)   # no window: Windows would otherwise slow this process (upscaler, face finder) down
+
 if __name__ == "__main__":
     url = f"http://{config.API_HOST}:{config.API_PORT}"
     if "--no-browser" not in sys.argv and config.FRONTEND_DIST.exists():

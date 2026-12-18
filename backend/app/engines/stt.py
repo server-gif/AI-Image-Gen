@@ -94,6 +94,7 @@ class STTEngine:
         log = config.LOGS / "whisper.log"
         proc = subprocess.Popen(cmd, cwd=exe.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 creationflags=config.NO_WINDOW, env=env)
+        config.full_speed(proc)
         tail: list[str] = []
         with open(log, "a", encoding="utf-8", errors="replace") as fh:
             fh.write(f"\n=== {time.strftime('%H:%M:%S')} {' '.join(cmd)}\n")

@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 
 from . import catalog, config
 from .engines import video
-from .engines.image import image_engine, video_engine
+from .engines.image import ensure_boost, image_engine, video_engine
 from .engines.stt import LANGUAGES, stt
 from .engines.tts import VOICE_LABELS, tts
 from .jobs import Job
@@ -125,39 +125,49 @@ def _dims(w: int, h: int, aspect: str, step: int) -> tuple[int, int]:
 
 
 # ---------------------------------------------------------------- image
-def make_images(job: Job, prompt: str, negative: str = "", model_id: str | None = None,
+def make_images(job: Job, prompts: str | list[str], negative: str = "", model_id: str | None = None,
                 aspect: str = "portrait", style: str = "none", count: int = 1, seed: int = -1,
-                real: bool = True) -> dict:
+                real: bool = True, quality: str = "best") -> dict:
+    """Paint `count` pictures for each prompt, one after another (the fastest order on one CPU/GPU).
+    Each picture is saved as soon as it is done, so the gallery fills while the rest are painting."""
+    prompts = [prompts] if isinstance(prompts, str) else list(prompts)
     comp = catalog.get(model_id or image_engine.default_model())
     if comp.category != "image" or not comp.is_installed():
         raise RuntimeError("That image model isn't installed. Open Models → Image.")
+    # CPU fast mode, face finder and upscaler: fetched once here if One-click setup didn't (older installs)
+    ensure_boost(lambda s: job.update(0.0, s), lambda: job.cancelled)
     w, h = _dims(comp.meta["width"], comp.meta["height"], aspect if aspect in ASPECTS else "portrait", 64)
     w, h = image_engine.output_size(comp.id, w, h)
     real = realism.applies(style, real)
-    if real:      # the photographic prompt replaces the Photo / Cinematic style words
-        full, neg = realism.enhance(prompt, negative or NEGATIVE)
-    else:
-        full = prompt.strip().rstrip(".") + (f", {STYLES[style]}" if style in STYLES else "")
-        neg = negative.strip() or NEGATIVE
     base = seed if seed >= 0 else random.randint(0, 2**31 - 1)
+    total = len(prompts) * count
     items = []
-    for k in range(count):
-        cid, t0 = _new_id(), time.time()
-        label = f"Painting image {k + 1} of {count}" if count > 1 else "Painting your image"
-        job.update(k / count, label)
-        tmp = _dir("image") / f"{cid}.tmp.png"
-        image_engine.generate(full, tmp, negative=neg, width=w, height=h,
-                              seed=base + k, model_id=comp.id,
-                              on_progress=lambda p, k=k, label=label: job.update((k + p) / count, label),
-                              is_cancelled=lambda: job.cancelled, real=real)
-        final = _dir("image") / f"{cid}.png"
-        tmp.replace(final)
-        with Image.open(final) as im:          # the real size: small pictures come back upscaled 2x
-            fw, fh = im.size
-        items.append(_save({"id": cid, "kind": "image", "prompt": prompt.strip(), "negative": negative.strip(),
-                            "style": style, "aspect": aspect, "real": real, "model": comp.id, "model_name": comp.name,
-                            "seed": base + k, "width": fw, "height": fh, "created": time.time(),
-                            "seconds": round(time.time() - t0, 1)}))
+    for n, prompt in enumerate(prompts):
+        if real:      # the photographic prompt replaces the Photo / Cinematic style words
+            full, neg = realism.enhance(prompt, negative or NEGATIVE)
+        else:
+            full = prompt.strip().rstrip(".") + (f", {STYLES[style]}" if style in STYLES else "")
+            neg = negative.strip() or NEGATIVE
+        for k in range(count):
+            i = n * count + k
+            cid, t0 = _new_id(), time.time()
+            label = f"Painting image {i + 1} of {total}" if total > 1 else "Painting your image"
+            job.update(i / total, label)
+            tmp = _dir("image") / f"{cid}.tmp.png"
+            image_engine.generate(full, tmp, negative=neg, width=w, height=h,
+                                  seed=base + i, model_id=comp.id,
+                                  on_progress=lambda p, i=i, label=label: job.update((i + p) / total, label),
+                                  is_cancelled=lambda: job.cancelled, real=real, quality=quality)
+            final = _dir("image") / f"{cid}.png"
+            tmp.replace(final)
+            with Image.open(final) as im:          # the real size: small pictures come back upscaled 2x
+                fw, fh = im.size
+            items.append(_save({"id": cid, "kind": "image", "prompt": prompt.strip(), "negative": negative.strip(),
+                                "style": style, "aspect": aspect, "real": real, "quality": quality,
+                                "model": comp.id, "model_name": comp.name,
+                                "seed": base + i, "width": fw, "height": fh, "created": time.time(),
+                                "seconds": round(time.time() - t0, 1)}))
+            job.update((i + 1) / total, label)
     return {"items": items}
 
 

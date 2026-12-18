@@ -53,7 +53,7 @@ class LinuxCatalog(unittest.TestCase):
     def test_same_engine_ids_minus_missing_builds(self):
         windows = {c.id for c in catalog.CATALOG if c.kind == "engine"} if config.PLATFORM == "windows" else None
         linux = set(self.lx["engines"])
-        self.assertEqual(linux, {"llama-cuda", "llama-vulkan", "llama-cpu", "sd-vulkan", "sd-cpu", "whisper-cpu", "ffmpeg"})
+        self.assertEqual(linux, {"llama-cuda", "llama-vulkan", "llama-cpu", "sd-vulkan", "sd-cpu", "whisper-cpu", "ffmpeg", "img-boost"})
         if windows:
             self.assertEqual(windows - linux, {"sd-cuda", "whisper-cuda"}, "no Linux CUDA builds of these exist")
 

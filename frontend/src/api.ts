@@ -44,7 +44,7 @@ export type RenderInfo = {
 };
 /** Typical durations measured on this PC (null = never timed here). */
 export type Estimates = {
-  picture_s: number | null; clip_s: { fast: number | null; best: number | null };
+  picture_s: number | null; picture_fast_s: number | null; clip_s: { fast: number | null; best: number | null };
   edit_still_s: number | null; edit_ai_s: number | null; assemble_s: number | null;
 };
 /** "about 40 s", "about 1½ min", "about 12 min", "about 1 h 5 min" */

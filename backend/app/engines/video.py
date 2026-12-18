@@ -212,6 +212,7 @@ def _run_piped(cmd: list[str], src: Image.Image, cams: list[tuple[float, float, 
     with tempfile.TemporaryFile() as err:              # a file, not a pipe: FFmpeg can't block on a full buffer
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
                                 creationflags=config.NO_WINDOW)
+        config.full_speed(proc)
         try:
             _write_frames(proc, src, cams)
         except (BrokenPipeError, OSError):
