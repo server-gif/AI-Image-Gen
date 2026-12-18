@@ -66,8 +66,8 @@ class JobManager:
         threading.Thread(target=self._worker, args=(self._cpu_q, None), daemon=True, name="cpu-job-worker").start()
 
     def submit(self, kind: str, title: str, fn: Callable[[Job], Any], gpu: bool = True,
-               ref: str | None = None) -> Job:
-        job = Job(kind=kind, title=title, fn=fn, ref=ref)
+               ref: str | None = None, info: dict | None = None) -> Job:
+        job = Job(kind=kind, title=title, fn=fn, ref=ref, info=info or {})
         self.jobs[job.id] = job
         (self._q if gpu else self._cpu_q).put(job)
         return job

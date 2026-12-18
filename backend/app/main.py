@@ -356,9 +356,12 @@ def tool_image(req: ImageRequest) -> dict:
     if not prompts:
         raise HTTPException(422, "Describe the picture (at least 2 characters).")
     title = f"Image: {prompts[0][:50]}" if len(prompts) == 1 else f"{len(prompts)} images: {prompts[0][:40]}…"
+    # info: what the Image page needs to show this request's pictures as placeholders until they are painted
     job = jobs.submit("image", title,
                       lambda j: tools.make_images(j, prompts, req.negative, req.model, req.aspect, req.style,
-                                                  req.count, req.seed, req.real, req.quality))
+                                                  req.count, req.seed, req.real, req.quality),
+                      info={"prompts": prompts, "count": req.count, "aspect": req.aspect,
+                            "total": len(prompts) * req.count, "done": 0})
     return job.to_dict()
 
 

@@ -167,6 +167,8 @@ def make_images(job: Job, prompts: str | list[str], negative: str = "", model_id
                                 "model": comp.id, "model_name": comp.name,
                                 "seed": base + i, "width": fw, "height": fh, "created": time.time(),
                                 "seconds": round(time.time() - t0, 1)}))
+            if isinstance(job.info, dict):
+                job.info["done"] = i + 1            # the Image page swaps a placeholder for the picture
             job.update((i + 1) / total, label)
     return {"items": items}
 

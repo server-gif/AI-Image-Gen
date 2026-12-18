@@ -1,21 +1,21 @@
-import { useEffect, useState } from "react";
-import { Clapperboard, Download, FolderOpen, ImagePlus, RotateCcw, Trash2, Wand2, X } from "lucide-react";
-import { api, fmtAbout, post, save, store, type Creation, type Estimates, type ToolOptions } from "../api";
-import { JobProgress, PageLoading, Segmented, ago, ctrlEnter, fmtSecs, useJob } from "../components/ToolKit";
+import { useEffect, useRef, useState } from "react";
+import { Clapperboard, Download, FolderOpen, ImagePlus, Loader2, RotateCcw, Trash2, Wand2, X } from "lucide-react";
+import { api, fmtAbout, post, save, store, type Creation, type Estimates, type Job, type ToolOptions } from "../api";
+import { PageLoading, Segmented, ago, ctrlEnter, fmtSecs } from "../components/ToolKit";
 import { STYLES } from "./Studio";
 
 type Quality = "fast" | "best";
 type Form = {
   prompt: string; negative: string; model: string; aspect: string; style: string; count: number; seed: string; real: boolean;
-  multi: boolean; quality: Quality;
+  quality: Quality;
 };
 const EMPTY: Form = {
-  prompt: "", negative: "", model: "", aspect: "portrait", style: "none", count: 1, seed: "", real: true,
-  multi: false, quality: "fast",
+  prompt: "", negative: "", model: "", aspect: "portrait", style: "none", count: 1, seed: "", real: true, quality: "fast",
 };
-const MAX_PROMPTS = 50;
-/** One prompt per line in "several prompts" mode (blank lines skipped). */
-const splitPrompts = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 2).slice(0, MAX_PROMPTS);
+/** What the backend attaches to an image job (see /api/tools/image). */
+type ImageInfo = { prompts?: string[]; count?: number; aspect?: string; total?: number; done?: number };
+const RATIO: Record<string, string> = { portrait: "9 / 16", square: "1 / 1", landscape: "16 / 9" };
+const isActive = (j: Job) => j.kind === "image" && (j.status === "queued" || j.status === "running");
 // Real photo mode doesn't apply to these (they are meant to look drawn or rendered)
 const NON_PHOTO = ["anime", "3d", "watercolor", "comic"];
 const IDEAS = [
@@ -34,8 +34,10 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Creation | null>(null);
   const [est, setEst] = useState<Estimates | null>(null);   // this PC's timings (refreshed after each run)
-  // a job started before you left this page is picked up again; its pictures appear when it finishes
-  const { job, running, run, cancel } = useJob("image", (f) => { if (f.status === "error") setError(f.error); load(); });
+  // Pictures being made: every Create adds a job; they are painted one after another and each picture
+  // replaces its placeholder in the gallery as soon as it is saved. The form stays free for the next prompt.
+  const [queue, setQueue] = useState<Job[]>([]);
+  const seen = useRef<Map<string, number>>(new Map());   // job id -> pictures done, to refresh the gallery
 
   const load = () => {
     api<Creation[]>("/api/creations/image").then(setItems).catch(() => {});
@@ -49,30 +51,53 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
 
   const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }));
   const model = form.model && opts?.image_models.some((m) => m.id === form.model) ? form.model : opts?.active.image || "";
-  const prompts = form.multi ? splitPrompts(form.prompt) : form.prompt.trim().length >= 2 ? [form.prompt.trim()] : [];
-  const total = prompts.length * form.count;
+  const canCreate = form.prompt.trim().length >= 2 && !!model;
   const perPicture = form.quality === "fast" ? est?.picture_fast_s : est?.picture_s;
+  const waiting = queue.reduce((n, j) => n + Math.max(0, ((j.info as ImageInfo)?.total ?? 1) - ((j.info as ImageInfo)?.done ?? 0)), 0);
 
-  // While pictures are being painted, show each one as soon as it is saved.
+  // Follow the image jobs (also ones started before this page was opened).
+  const poll = async () => {
+    const all = await api<Job[]>("/api/jobs").catch(() => null);
+    if (!all) return;
+    let changed = false;
+    for (const j of all.filter((x) => x.kind === "image" && seen.current.has(x.id))) {
+      const done = (j.info as ImageInfo)?.done ?? 0;
+      if (done !== seen.current.get(j.id)) { seen.current.set(j.id, done); changed = true; }
+      if (!isActive(j)) {
+        seen.current.delete(j.id);
+        changed = true;
+        if (j.status === "error") setError(j.error || "Something went wrong");
+      }
+    }
+    const active = all.filter(isActive).sort((a, b) => b.created - a.created);    // newest first, like the gallery
+    for (const j of active) if (!seen.current.has(j.id)) seen.current.set(j.id, (j.info as ImageInfo)?.done ?? 0);
+    setQueue(active);
+    if (changed) load();
+  };
+  useEffect(() => { poll(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!running) return;
-    const t = setInterval(() => api<Creation[]>("/api/creations/image").then(setItems).catch(() => {}), 4000);
+    if (!queue.length) return;
+    const t = setInterval(poll, 1500);
     return () => clearInterval(t);
-  }, [running]);
+  }, [queue.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function generate() {
+    if (!canCreate) return;
     setError(null);
     try {
-      await run("/api/tools/image", {
-        ...(form.multi ? { prompts } : { prompt: prompts[0] ?? form.prompt }),
-        negative: form.negative, model, aspect: form.aspect, style: form.style, count: form.count,
-        seed: form.seed.trim() ? Number(form.seed) : -1, real: form.real, quality: form.quality,
+      const j = await post<Job>("/api/tools/image", {
+        prompt: form.prompt.trim(), negative: form.negative, model, aspect: form.aspect, style: form.style,
+        count: form.count, seed: form.seed.trim() ? Number(form.seed) : -1, real: form.real, quality: form.quality,
       });
+      seen.current.set(j.id, 0);
+      setQueue((q) => [j, ...q]);
+      set({ prompt: "" });          // ready for the next idea while this one is painted
     } catch (e: any) {
-      if (e.message !== "Cancelled") setError(e.message);
+      setError(e.message);
     }
-    load();
   }
+
+  const cancelJob = (j: Job) => post(`/api/jobs/${j.id}/cancel`).catch(() => {}).then(poll);
 
   async function remove(c: Creation) {
     if (!confirm("Delete this image?")) return;
@@ -82,7 +107,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
   }
 
   const reuse = (c: Creation) => set({ prompt: c.prompt || "", negative: c.negative || "", model: c.model || "",
-    aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true, multi: false });
+    aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true });
 
   if (!opts) return <PageLoading title="Image" subtitle="Describe a picture and your PC paints it. Nothing leaves your computer." error={error} />;
   if (!opts.image_models.length) {
@@ -109,22 +134,10 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
 
       <div className="tool">
         <aside className="card tool-form">
-          <div className="row between">
-            <label className="lbl">{form.multi ? "Prompts (one picture idea per line)" : "Describe the image"}</label>
-            <label className="toggle small">
-              <input type="checkbox" checked={form.multi} onChange={(e) => set({ multi: e.target.checked })} />
-              <span>Several prompts</span>
-            </label>
-          </div>
-          <textarea rows={form.multi ? 8 : 5} value={form.prompt}
-            placeholder={form.multi
-              ? "A tea garden in Assam at sunrise, mist over the hills\nA red vintage scooter on a Goa beach road\nA lighthouse at night under a starry sky"
-              : "e.g. A tea garden in Assam at sunrise, mist over the hills"}
+          <label className="lbl">Describe the image</label>
+          <textarea rows={5} value={form.prompt} placeholder="e.g. A tea garden in Assam at sunrise, mist over the hills"
             onChange={(e) => set({ prompt: e.target.value })}
-            onKeyDown={ctrlEnter(generate, prompts.length > 0 && !!model && !running)} />
-          {form.multi && prompts.length > 0 && (
-            <p className="muted tiny">{prompts.length} prompt{prompts.length > 1 ? "s" : ""} · they are painted one after another and each picture appears as soon as it is ready.</p>
-          )}
+            onKeyDown={ctrlEnter(generate, canCreate)} />
           {!form.prompt && (
             <div className="chips tight">
               {IDEAS.map((i) => <button key={i} className="chip" onClick={() => set({ prompt: i })}>{i.split(",")[0]}</button>)}
@@ -174,7 +187,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
               : "Adds a face touch-up and full-detail decoding. Slower, best for portraits."}
           </p>
 
-          <label className="lbl">{form.multi ? "Pictures per prompt" : "How many"}</label>
+          <label className="lbl">How many</label>
           <Segmented value={form.count} onChange={(count) => set({ count })} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} />
 
           <details className="adv">
@@ -185,13 +198,16 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
             <input value={form.seed} placeholder="Random" inputMode="numeric" onChange={(e) => set({ seed: e.target.value.replace(/[^0-9]/g, "") })} />
           </details>
 
-          {running ? <JobProgress job={job} onCancel={cancel} /> : (
-            <button className="btn primary big full" disabled={!prompts.length || !model} onClick={generate} title="Ctrl+Enter">
-              <Wand2 size={18} /> Create {total > 1 ? `${total} images` : "image"}
-            </button>
+          <button className="btn primary big full" disabled={!canCreate} onClick={generate} title="Ctrl+Enter">
+            <Wand2 size={18} /> Create {form.count > 1 ? `${form.count} images` : "image"}
+          </button>
+          {waiting > 0 && (
+            <p className="muted tiny">
+              {waiting} picture{waiting > 1 ? "s" : ""} in line. Add more prompts any time: they are painted one after another.
+            </p>
           )}
           {perPicture != null && model === opts?.active.image && (
-            <p className="muted tiny">About {fmtAbout(perPicture).replace("about ", "")} per picture on this PC{total > 1 ? `, ${fmtAbout(perPicture * total)} for ${total}` : ""}.</p>
+            <p className="muted tiny">About {fmtAbout(perPicture).replace("about ", "")} per picture on this PC{form.count > 1 ? `, ${fmtAbout(perPicture * form.count)} for ${form.count}` : ""}.</p>
           )}
         </aside>
 
@@ -200,8 +216,40 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
             <h3>Your images <span className="muted small">· {items.length}</span></h3>
             {items.length > 0 && <button className="btn ghost small" onClick={() => post("/api/creations/image/reveal")}><FolderOpen size={14} /> Open folder</button>}
           </div>
-          {!items.length && <p className="muted small">Images you create appear here, saved on your PC.</p>}
+          {!items.length && !queue.length && <p className="muted small">Images you create appear here, saved on your PC.</p>}
           <div className="gallery">
+            {queue.map((j) => {
+              const info = (j.info || {}) as ImageInfo;
+              const total = info.total ?? 1, done = info.done ?? 0;
+              const left = Math.max(0, total - done);
+              const painting = j.status === "running";
+              // progress of the picture being painted now (the job's progress covers all of its pictures)
+              const now = painting ? Math.max(0, Math.min(1, j.progress * total - done)) : 0;
+              const prompt = info.prompts?.[0] ?? j.title.replace(/^Image: /, "");
+              return Array.from({ length: left }, (_, k) => {
+                const current = painting && k === left - 1;      // tiles are newest-first: the last one paints next
+                return (
+                  <figure key={`${j.id}-${k}`} className="creation card pending">
+                    <div className="pending-media" style={{ aspectRatio: RATIO[info.aspect || "portrait"] }}>
+                      {current ? (
+                        <div className="pending-state">
+                          <Loader2 size={20} className="spin" />
+                          <span className="small">{j.stage.startsWith("Getting") ? j.stage : `Painting… ${Math.round(now * 100)}%`}</span>
+                          <div className="bar"><div style={{ width: `${Math.round(now * 100)}%` }} /></div>
+                        </div>
+                      ) : <div className="pending-state"><span className="small muted">Waiting in line</span></div>}
+                    </div>
+                    <figcaption>
+                      <p className="clamp2 small">{prompt}</p>
+                      <div className="row between">
+                        <span className="muted tiny">{total > 1 ? `${done + left - k} of ${total}` : current ? "Painting" : "Waiting"}</span>
+                        {k === 0 && <button className="icon-btn" title={total - done > 1 ? "Cancel these pictures" : "Cancel"} onClick={() => cancelJob(j)}><X size={15} /></button>}
+                      </div>
+                    </figcaption>
+                  </figure>
+                );
+              });
+            })}
             {items.map((c) => (
               <figure key={c.id} className="creation card">
                 <button className="creation-media" onClick={() => setOpen(c)} title="View larger">
