@@ -11,6 +11,14 @@ export type UpdateStatus = {
 
 const BUSY = ["downloading", "verifying", "installing"];
 
+/** In the desktop app, electron-updater (electron/main.js, via preload.js) finds, downloads and installs
+ *  updates; it reports the same status shape as /api/update. In a browser the backend does it. */
+type DesktopUpdates = {
+  get(): Promise<UpdateStatus>; check(): Promise<UpdateStatus>; install(): Promise<UpdateStatus>;
+  onStatus(cb: (s: UpdateStatus) => void): () => void;
+};
+const desk: DesktopUpdates | undefined = (window as any).aiimagegenDesktop?.updates;
+
 /** Follows the update status; while an update installs, waits for the new version and reloads the page. */
 function useUpdate(pollMs: number) {
   const [st, setSt] = useState<UpdateStatus | null>(null);
@@ -18,9 +26,10 @@ function useUpdate(pollMs: number) {
   const [slow, setSlow] = useState(false);
   const target = useRef<string | null>(null);
 
-  const load = () => api<UpdateStatus>("/api/update").then((s) => { setSt(s); return s; });
+  const load = () => (desk ? desk.get() : api<UpdateStatus>("/api/update")).then((s) => { if (s) setSt(s); return s; });
   useEffect(() => {
     load().catch(() => {});
+    if (desk) return desk.onStatus(setSt);         // pushed by the app on every change
     const t = setInterval(() => { if (!target.current) load().catch(() => {}); }, pollMs);
     const kick = () => load().catch(() => {});      // another part of the page started or checked an update
     window.addEventListener("aiimagegen:update", kick);
@@ -35,6 +44,7 @@ function useUpdate(pollMs: number) {
       setRestarting(true);
       return;
     }
+    if (desk) return;                               // progress is pushed, no polling needed
     const t = setTimeout(() => load().catch(() => {}), 700);
     return () => clearTimeout(t);
   }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -52,10 +62,12 @@ function useUpdate(pollMs: number) {
   }, [restarting]);
 
   const install = async () => {
+    if (desk) { try { setSt(await desk.install()); } catch (e: any) { setSt((s) => s && { ...s, error: e.message }); } return; }
     try { setSt(await post<UpdateStatus>("/api/update/install")); window.dispatchEvent(new Event("aiimagegen:update")); } catch (e: any) { setSt((s) => s && { ...s, state: "error", error: e.message }); }
   };
   const check = async () => {
     setSt((s) => s && { ...s, state: "checking" });
+    if (desk) { try { setSt(await desk.check()); } catch { load().catch(() => {}); } return; }
     try { setSt(await post<UpdateStatus>("/api/update/check")); window.dispatchEvent(new Event("aiimagegen:update")); } catch { load().catch(() => {}); }
   };
   return { st, setSt, restarting, slow, install, check, load };
@@ -74,7 +86,7 @@ export function UpdateBanner({ onRestarting }: { onRestarting: (v: boolean) => v
         <div className="card">
           <Loader2 size={28} className="spin" />
           <h3>Installing AI Image Generator {st.latest.version}…</h3>
-          <p className="muted small">AI Image Generator closes, updates and starts again by itself. This window reloads when it's ready (usually under a minute). Your models and creations are kept.</p>
+          <p className="muted small">AI Image Generator closes, updates and starts again by itself{desk ? "" : ". This window reloads when it's ready"} (usually under a minute). Your models and creations are kept.</p>
           {slow && <p className="small" style={{ color: "var(--warn)" }}>This is taking longer than expected. If AI Image Generator doesn't come back, open it from the Start menu; you can run the update again from there.</p>}
         </div>
       </div>
@@ -89,7 +101,7 @@ export function UpdateBanner({ onRestarting }: { onRestarting: (v: boolean) => v
       <div className="banner update">
         <Sparkles size={18} />
         <div className="update-text">
-          <b>AI Image Generator {st.latest.version} is available</b> <span className="muted">· you have {st.current}</span>
+          <b>AI Image Generator {st.latest.version} {desk && st.can_install ? "is ready to install" : "is available"}</b> <span className="muted">· you have {st.current}</span>
           {busy && (
             <div className="update-progress">
               <div className="bar"><div style={{ width: `${Math.round(st.progress * 100)}%` }} /></div>
@@ -103,8 +115,10 @@ export function UpdateBanner({ onRestarting }: { onRestarting: (v: boolean) => v
           <button className="btn small ghost" onClick={() => setNotes(true)}>What's new</button>
           {st.can_install ? (
             <button className="btn small primary" disabled={busy} onClick={install}>
-              {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />} {st.state === "error" ? "Try again" : "Update now"}
+              {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />} {desk ? "Restart to update" : st.state === "error" ? "Try again" : "Update now"}
             </button>
+          ) : desk ? (
+            st.state === "error" ? <a className="btn small primary" href={st.latest.url} target="_blank" rel="noreferrer"><Download size={14} /> Download</a> : null
           ) : !st.reason?.startsWith("Something") && !st.reason?.startsWith("A model") ? (
             <a className="btn small primary" href={st.latest.url} target="_blank" rel="noreferrer"><Download size={14} /> Download</a>
           ) : null}
@@ -148,6 +162,9 @@ export function UpdatesCard() {
           <h3>AI Image Generator {st.current}</h3>
           <p className="muted small">
             {st.state === "checking" ? "Checking for updates…"
+              : st.available && st.latest && desk && st.state === "downloading" ? <>Downloading version <b>{st.latest.version}</b>… {Math.round(st.progress * 100)}%</>
+              : st.available && st.latest && desk && st.can_install ? <>Version <b>{st.latest.version}</b> is ready. Restart to update, or it installs when you close the app.</>
+              : st.available && st.latest && desk && st.reason ? <>Version <b>{st.latest.version}</b> is ready. {st.reason}</>
               : st.available && st.latest ? <>Version <b>{st.latest.version}</b> is available.</>
               : st.newest_seen ? <><CheckCircle2 size={13} className="ok-ic" /> You have the latest version{when ? ` (checked ${when})` : ""}.</>
               : st.error || "Not checked yet."}
@@ -156,7 +173,7 @@ export function UpdatesCard() {
         <div className="row">
           {st.available && st.can_install && (
             <button className="btn small primary" disabled={busy} onClick={install}>
-              {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />} {busy ? `${Math.round(st.progress * 100)}%` : "Update now"}
+              {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />} {busy ? `${Math.round(st.progress * 100)}%` : desk ? "Restart to update" : "Update now"}
             </button>
           )}
           <button className="btn small" disabled={st.state === "checking" || busy} onClick={check}>
@@ -166,7 +183,8 @@ export function UpdatesCard() {
       </div>
       <label className="toggle small">
         <input type="checkbox" checked={st.enabled} onChange={(e) => toggle(e.target.checked)} />
-        Check for updates automatically (asks GitHub about once a day; nothing about you or your files is sent)
+        {desk ? "Update automatically (asks GitHub every few hours and downloads new versions in the background; nothing about you or your files is sent)"
+              : "Check for updates automatically (asks GitHub about once a day; nothing about you or your files is sent)"}
       </label>
     </section>
   );

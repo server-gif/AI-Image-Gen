@@ -25,6 +25,9 @@ from . import config
 REPO = "server-gif/AI-Image-Gen"
 API_URL = os.environ.get("AIIMAGEGEN_UPDATE_URL") or f"https://api.github.com/repos/{REPO}/releases/latest"
 CHECK_EVERY = 24 * 3600
+# In the desktop app (Electron) updates are found, downloaded and installed by electron-updater; this module
+# then only reports the "check automatically" switch and whether something is busy (see electron/main.js).
+DESKTOP = os.environ.get("AIIMAGEGEN_DESKTOP") == "1"
 _STATE_FILE = config.DATA / "update.json"
 _lock = threading.Lock()
 
@@ -80,6 +83,7 @@ def status() -> dict:
         "enabled": bool(config.load_settings().get("update_check", True)),
         "last_check": state["last_check"], "state": state["state"], "progress": round(state["progress"], 3),
         "error": state["error"], "can_install": available and not reason, "reason": reason if available else None,
+        "busy": busy, "desktop": DESKTOP,
     }
 
 
@@ -95,6 +99,8 @@ def _busy_reason() -> str | None:
 
 def check(force: bool = False) -> dict:
     """Ask GitHub for the latest release (at most once a day unless forced)."""
+    if DESKTOP:
+        return status()
     if not force and state["last_check"] and time.time() - state["last_check"] < CHECK_EVERY:
         return status()
     if state["state"] in ("downloading", "verifying", "installing"):
@@ -197,4 +203,5 @@ def start_background() -> None:
             old.unlink()           # installer of an update that has already been applied
         except OSError:
             pass
-    threading.Thread(target=_auto_loop, daemon=True, name="update-check").start()
+    if not DESKTOP:
+        threading.Thread(target=_auto_loop, daemon=True, name="update-check").start()

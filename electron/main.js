@@ -1,6 +1,7 @@
 // AI Image Generator desktop shell: starts the bundled Python backend and shows the UI in its own window.
 // Nothing is hosted online: the backend listens on 127.0.0.1 only.
-const { app, BrowserWindow, Menu, shell, dialog } = require("electron");
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const { spawn, execFile } = require("child_process");
 const crypto = require("crypto");
 const path = require("path");
@@ -87,6 +88,7 @@ function startBackend() {
       AIIMAGEGEN_DATA: DATA_DIR,
       AIIMAGEGEN_PORT: String(port),
       AIIMAGEGEN_SHUTDOWN_TOKEN: TOKEN,
+      AIIMAGEGEN_DESKTOP: "1",   // updates are handled here (electron-updater), not by the backend
       PYTHONUTF8: "1",
     },
   });
@@ -115,6 +117,115 @@ function stopBackend() {
     req.on("timeout", () => { req.destroy(); done(); });
     req.end();
   });
+}
+
+// ---------------------------------------------------------------- automatic updates
+// Every push to main is built and published as a GitHub release (.github/workflows/release.yml).
+// electron-updater finds it, downloads it in the background, and the page offers "Restart to update";
+// if the user doesn't, it installs when the app is closed. The page sees the same status shape as the
+// backend's /api/update (see frontend/src/components/Updates.tsx).
+const RELEASES = "https://github.com/server-gif/AI-Image-Gen/releases";
+const CHECK_EVERY_MS = 4 * 3600 * 1000;
+const upd = {
+  current: app.getVersion(), available: false, newest_seen: null, enabled: true, last_check: null,
+  state: "idle", progress: 0, error: null, latest: null, downloaded: false,
+};
+
+function updLog(...args) {
+  try {
+    fs.mkdirSync(path.join(DATA_DIR, "logs"), { recursive: true });
+    fs.appendFileSync(path.join(DATA_DIR, "logs", "updater.log"), `${new Date().toISOString()} ${args.join(" ")}\n`);
+  } catch { /* logging must never break updating */ }
+}
+
+function apiGet(p) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: "127.0.0.1", port, path: p, timeout: 3000 }, (res) => {
+      let body = "";
+      res.on("data", (c) => { body += c; });
+      res.on("end", () => { try { resolve(JSON.parse(body)); } catch { resolve(null); } });
+    });
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => { req.destroy(); resolve(null); });
+  });
+}
+
+function notesText(notes) {
+  const raw = Array.isArray(notes) ? notes.map((n) => n.note || "").join("\n\n") : String(notes || "");
+  return raw.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').trim().slice(0, 6000);
+}
+
+async function updSnapshot() {
+  const s = await apiGet("/api/update");          // the "check automatically" switch and "something is busy"
+  upd.enabled = s ? s.enabled !== false : upd.enabled;
+  const busy = s && s.busy;
+  const { downloaded, ...rest } = upd;
+  return { ...rest, can_install: downloaded && !busy, reason: downloaded && busy ? busy : null };
+}
+
+async function updPush() {
+  if (win && !win.isDestroyed()) win.webContents.send("update-status", await updSnapshot());
+}
+
+function updCheck() {
+  if (!isPackaged || upd.downloaded || upd.state === "downloading") return;
+  autoUpdater.checkForUpdates().catch((e) => updLog("check failed:", e && e.message));
+}
+
+function setupUpdates() {
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.logger = { info: (m) => updLog("info", m), warn: (m) => updLog("warn", m), error: (m) => updLog("error", m), debug: () => {} };
+  const now = () => Date.now() / 1000;
+  autoUpdater.on("checking-for-update", () => { upd.state = "checking"; upd.error = null; updPush(); });
+  autoUpdater.on("update-not-available", (i) => {
+    Object.assign(upd, { state: "idle", newest_seen: i.version, last_check: now() });
+    updPush();
+  });
+  autoUpdater.on("update-available", (i) => {
+    Object.assign(upd, {
+      available: true, newest_seen: i.version, last_check: now(), state: "downloading", progress: 0,
+      latest: { version: i.version, name: `AI Image Generator ${i.version}`, notes: notesText(i.releaseNotes),
+                url: `${RELEASES}/tag/v${i.version}`, published: i.releaseDate, size: null },
+    });
+    updPush();
+  });
+  autoUpdater.on("download-progress", (p) => { upd.state = "downloading"; upd.progress = (p.percent || 0) / 100; updPush(); });
+  autoUpdater.on("update-downloaded", () => { Object.assign(upd, { state: "idle", progress: 1, downloaded: true }); updPush(); });
+  autoUpdater.on("error", (e) => {
+    const msg = String((e && e.message) || e).split("\n")[0].slice(0, 200);
+    updLog("error:", msg);
+    Object.assign(upd, { state: upd.available && !upd.downloaded ? "error" : "idle", last_check: now(),
+                         error: `Couldn't update: ${msg}` });
+    updPush();
+  });
+
+  const local = (e) => { try { return new URL(e.senderFrame.url).host === `127.0.0.1:${port}`; } catch { return false; } };
+  ipcMain.handle("update:get", (e) => (local(e) ? updSnapshot() : null));
+  ipcMain.handle("update:check", async (e) => {
+    if (!local(e)) return null;
+    if (!isPackaged) { upd.error = "Updates work only in the installed app."; return updSnapshot(); }
+    updCheck();
+    return updSnapshot();
+  });
+  ipcMain.handle("update:install", async (e) => {
+    if (!local(e)) return null;
+    const s = await updSnapshot();
+    if (!s.can_install) return s;
+    upd.state = "installing";
+    await updPush();
+    quitting = true;
+    await stopBackend();         // engines must not hold files the installer replaces
+    backend = null;
+    autoUpdater.quitAndInstall(true, true);    // silent install, then start the new version
+    return { ...s, state: "installing" };
+  });
+
+  if (!isPackaged) return;
+  const auto = async () => { if ((await updSnapshot()).enabled) updCheck(); };
+  setTimeout(auto, 15000);
+  setInterval(auto, CHECK_EVERY_MS);
 }
 
 function createWindow() {
@@ -168,6 +279,7 @@ if (!app.requestSingleInstanceLock()) {
       const ok = await waitForBackend();
       if (!ok) throw new Error(`The engine didn't start.\n\nLog: ${path.join(DATA_DIR, "logs", "app.log")}`);
       if (win) win.loadURL(`http://127.0.0.1:${port}`);
+      setupUpdates();
     } catch (err) {
       dialog.showErrorBox("AI Image Generator", String(err.message || err));
       quitting = true;

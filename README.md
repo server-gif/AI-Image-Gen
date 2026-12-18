@@ -55,12 +55,16 @@ npm run dist              :: -> electron\dist\AI-Image-Generator-Setup.exe
 
 See [electron/README.md](electron/README.md) for how the desktop app is put together.
 
-### Publish a release
+### Releases and automatic updates
 
-Bump `APP_VERSION` in `backend/app/config.py` and `version` in `electron/package.json`, build, then on
-GitHub create a release (tag `v<version>`) and attach `electron\dist\AI-Image-Generator-Setup.exe`.
-The download link above always points to the newest release, and the app shows a banner when a newer
-one is out.
+Every push to `main` is built by GitHub Actions ([release.yml](.github/workflows/release.yml)) and
+published as a release `v1.0.<run number>`, with the last commit message as its notes. Installed apps
+check GitHub every few hours, download a new version in the background and show **Restart to update**;
+if the user doesn't restart, it installs when the app is closed. Nothing is restarted while a picture,
+video or model download is in progress. Users can turn this off in **Models → Updates**.
+
+Pushes that only change `*.md`, `docs/` or `tests/` don't make a release. For a bigger version step,
+raise MAJOR.MINOR in `electron/package.json` (for example `1.1.0`).
 
 ## Run from source
 

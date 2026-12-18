@@ -9,8 +9,9 @@
   "scripts": {
     "stage": "..\\backend\\.venv\\Scripts\\python.exe stage.py",
     "start": "electron .",
-    "dist": "npm run stage && electron-builder --win nsis",
-    "dist:portable": "npm run stage && electron-builder --win portable"
+    "dist": "npm run stage && electron-builder --win nsis --publish never",
+    "release": "npm run stage && electron-builder --win nsis --publish always",
+    "dist:portable": "npm run stage && electron-builder --win portable --publish never"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -39,6 +40,14 @@
       }
     ],
     "asar": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "server-gif",
+        "repo": "AI-Image-Gen",
+        "releaseType": "release"
+      }
+    ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
@@ -60,5 +69,8 @@
   },
   "allowScripts": {
     "electron@33.4.11": true
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

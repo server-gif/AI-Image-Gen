@@ -1,0 +1,77 @@
+# Every push to main builds the Windows installer and publishes it as a GitHub release.
+# Installed apps find it with electron-updater, download it in the background and offer "Restart to update".
+#
+# Version: MAJOR.MINOR from electron/package.json, PATCH = this workflow's run number (1.0.1, 1.0.2, ...).
+# For a bigger step, raise MAJOR.MINOR in electron/package.json (e.g. 1.1.0).
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "tests/**"
+      - ".github/workflows/tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build and publish the Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            electron/package-lock.json
+
+      - name: Set the version
+        shell: pwsh
+        run: |
+          $base = (Get-Content electron/package.json -Raw | ConvertFrom-Json).version.Split('.')
+          $v = "$($base[0]).$($base[1]).${{ github.run_number }}"
+          "VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          (Get-Content backend/app/config.py -Raw) -replace 'APP_VERSION = "[^"]*"', "APP_VERSION = `"$v`"" |
+            Set-Content -NoNewline -Encoding utf8 backend/app/config.py
+          Push-Location electron; npm pkg set "version=$v"; Pop-Location
+          Write-Host "Version $v"
+
+      - name: Python environment
+        run: |
+          python -m venv backend\.venv
+          backend\.venv\Scripts\python -m pip install --upgrade pip
+          backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
+
+      - name: Electron packages
+        working-directory: electron
+        run: npm ci
+
+      - name: Build and publish
+        working-directory: electron
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run release
+
+      - name: Release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git log -1 --format=%B | Where-Object { $_ -notmatch '^Co-Authored-By:' } | Out-File -Encoding utf8 notes.txt
+          gh release edit "v$env:VERSION" --title "AI Image Generator $env:VERSION" --notes-file notes.txt --latest
