@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
-import { api, post, save, store } from "../api";
+import { api, post } from "../api";
 
 export type UpdateStatus = {
   current: string; available: boolean; newest_seen: string | null; enabled: boolean; last_check: number | null;
@@ -18,6 +18,7 @@ type DesktopUpdates = {
   onStatus(cb: (s: UpdateStatus) => void): () => void;
 };
 const desk: DesktopUpdates | undefined = (window as any).aiimagegenDesktop?.updates;
+const DISMISS_KEY = "aiimagegen.updateDismissed";
 
 /** Follows the update status; while an update installs, waits for the new version and reloads the page. */
 function useUpdate(pollMs: number) {
@@ -75,8 +76,10 @@ function useUpdate(pollMs: number) {
 
 /** Banner shown on every page when a newer AI Image Generator is out. */
 export function UpdateBanner({ onRestarting }: { onRestarting: (v: boolean) => void }) {
-  const { st, restarting, slow, install } = useUpdate(30 * 60 * 1000);
-  const [dismissed, setDismissed] = useState(() => store<string | null>("aiimagegen.updateDismissed", null));
+  const { st, restarting, slow, install, check } = useUpdate(30 * 60 * 1000);
+  // "Remind me later" hides the banner only until the app is opened again, and only for this step:
+  // a banner closed while an update downloads comes back when it is ready to install.
+  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISS_KEY));
   const [notes, setNotes] = useState(false);
   useEffect(() => onRestarting(restarting), [restarting]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -94,7 +97,8 @@ export function UpdateBanner({ onRestarting }: { onRestarting: (v: boolean) => v
   }
   if (!st?.available || !st.latest) return null;
   const busy = BUSY.includes(st.state);
-  if (dismissed === st.latest.version && !busy && st.state !== "error") return null;
+  const step = `${st.latest.version}:${st.can_install ? "ready" : "new"}`;
+  if (dismissed === step && !busy && st.state !== "error") return null;
 
   return (
     <>
@@ -118,12 +122,13 @@ export function UpdateBanner({ onRestarting }: { onRestarting: (v: boolean) => v
               {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />} {desk ? "Restart to update" : st.state === "error" ? "Try again" : "Update now"}
             </button>
           ) : desk ? (
-            st.state === "error" ? <a className="btn small primary" href={st.latest.url} target="_blank" rel="noreferrer"><Download size={14} /> Download</a> : null
+            // the desktop app downloads and installs by itself: a failed download is retried here, never sent to GitHub
+            st.state === "error" ? <button className="btn small primary" onClick={check}><RefreshCw size={14} /> Try again</button> : null
           ) : !st.reason?.startsWith("Something") && !st.reason?.startsWith("A model") ? (
             <a className="btn small primary" href={st.latest.url} target="_blank" rel="noreferrer"><Download size={14} /> Download</a>
           ) : null}
           {!busy && (
-            <button className="icon-btn" title="Remind me later" onClick={() => { save("aiimagegen.updateDismissed", st.latest!.version); setDismissed(st.latest!.version); }}>
+            <button className="icon-btn" title="Remind me later" onClick={() => { sessionStorage.setItem(DISMISS_KEY, step); setDismissed(step); }}>
               <X size={16} />
             </button>
           )}
