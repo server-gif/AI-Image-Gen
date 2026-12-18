@@ -88,6 +88,19 @@ def copytree(src: Path, dst: Path, skip: set[str]) -> None:
     shutil.copytree(src, dst, ignore=lambda d, names: [n for n in names if n in skip or n.endswith(".pyc")])
 
 
+def msvc_runtime_dlls() -> dict[str, bytes]:
+    """Microsoft C++ runtime DLLs from the msvc-runtime wheel on PyPI (downloaded, never installed)."""
+    import tempfile
+    import zipfile
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([sys.executable, "-I", "-m", "pip", "download", "msvc-runtime", "--no-deps",
+                        "--only-binary=:all:", "--platform", "win_amd64", "-d", tmp, "-q"], check=True)
+        whl = next(Path(tmp).glob("msvc_runtime-*.whl"))
+        with zipfile.ZipFile(whl) as z:
+            return {Path(n).name.lower(): z.read(n) for n in z.namelist()
+                    if n.lower().endswith(".dll") and "/scripts/" in n.lower()}
+
+
 def stage_python(dst: Path) -> None:
     base = Path(sys.base_prefix)
     venv_pkgs = ROOT / "backend/.venv/Lib/site-packages"
@@ -99,12 +112,21 @@ def stage_python(dst: Path) -> None:
     copytree(base / "Lib", dst / "Lib", LIB_SKIP)
     copytree(venv_pkgs, dst / "Lib" / "site-packages", PKG_SKIP | {n for n in os.listdir(venv_pkgs) if n.startswith("pip-")})
     sys32 = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32"
+    wheel_dlls: dict[str, bytes] | None = None
     for dll in VC_DLLS:
         src = base / dll if (base / dll).exists() else sys32 / dll
         if src.exists():
             shutil.copy2(src, dst / dll)
-        else:
-            print(f"   (note: {dll} not found, skipped)")
+            continue
+        # Not on this build PC (vcomp140.dll, the OpenMP runtime the image/text engines need, often isn't):
+        # take Microsoft's signed copy from the msvc-runtime wheel. Shipping it is what makes the engines
+        # start on PCs without the Visual C++ redistributable.
+        if wheel_dlls is None:
+            wheel_dlls = msvc_runtime_dlls()
+        if dll not in wheel_dlls:
+            sys.exit(f"{dll} not found on this PC or in the msvc-runtime wheel: the engines would fail to start.")
+        (dst / dll).write_bytes(wheel_dlls[dll])
+        print(f"   {dll}: from the msvc-runtime wheel")
     # A ._pth file makes this an isolated runtime: it ignores PYTHONPATH, user site-packages and any
     # other Python installed on the PC, and puts the backend on the import path.
     tag = f"python{sys.version_info.major}{sys.version_info.minor}"

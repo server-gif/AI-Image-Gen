@@ -227,6 +227,13 @@ def _run_sd(cmd: list[str], exe: Path, out: Path, what: str,
                     if others else " Close other programs that use the graphics card (games, other AI apps) and try again.")
             raise RuntimeError(f"Not enough free graphics memory: only {free} MB of {total} MB is free right now.{hint}")
         msg = text.strip().splitlines()[-8:]
+        if not msg:
+            # Exited before printing anything: Windows couldn't start it (0xC0000135 = a DLL is missing).
+            code = rc & 0xFFFFFFFF
+            if code == 0xC0000135:
+                raise RuntimeError(f"{what} couldn't start: a Windows component it needs (a Microsoft C++ runtime DLL) "
+                                   "is missing. Install the Microsoft Visual C++ Redistributable (x64) and try again.")
+            msg = [f"The engine stopped without a message (exit code 0x{code:08X}). See logs\\sd.log in the data folder."]
         raise RuntimeError(f"{what} failed:\n" + "\n".join(msg))
     return out
 
