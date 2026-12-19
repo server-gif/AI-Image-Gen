@@ -24,7 +24,7 @@ from .engines.image import ensure_boost, image_engine, video_engine
 from .engines.stt import LANGUAGES, stt
 from .engines.tts import VOICE_LABELS, tts
 from .jobs import Job
-from . import online, realism
+from . import realism
 from .recipes.topic_to_short import NEGATIVE, STYLES
 
 CREATIONS = config.DATA / "creations"
@@ -131,8 +131,6 @@ def make_images(job: Job, prompts: str | list[str], negative: str = "", model_id
     """Paint `count` pictures for each prompt, one after another (the fastest order on one CPU/GPU).
     Each picture is saved as soon as it is done, so the gallery fills while the rest are painting."""
     prompts = [prompts] if isinstance(prompts, str) else list(prompts)
-    if online.is_online(model_id):
-        return _make_online_images(job, prompts, model_id, aspect, style, count)
     comp = catalog.get(model_id or image_engine.default_model())
     if comp.category != "image" or not comp.is_installed():
         raise RuntimeError("That image model isn't installed. Open Models → Image.")
@@ -171,37 +169,6 @@ def make_images(job: Job, prompts: str | list[str], negative: str = "", model_id
                                 "seconds": round(time.time() - t0, 1)}))
             if isinstance(job.info, dict):
                 job.info["done"] = i + 1            # the Image page swaps a placeholder for the picture
-            job.update((i + 1) / total, label)
-    return {"items": items}
-
-
-def _make_online_images(job: Job, prompts: list[str], model_id: str, aspect: str, style: str,
-                        count: int) -> dict:
-    """Same as make_images, but each picture comes from an online model (online.py) with the user's own key."""
-    m = online.MODELS[model_id]
-    aspect = aspect if aspect in ASPECTS else "portrait"
-    total = len(prompts) * count
-    items = []
-    for n, prompt in enumerate(prompts):
-        full = prompt.strip().rstrip(".") + (f", {STYLES[style]}" if style in STYLES else "")
-        for k in range(count):
-            i = n * count + k
-            if job.cancelled:
-                raise RuntimeError("Cancelled")
-            cid, t0 = _new_id(), time.time()
-            label = (f"Asking {m['name']} for image {i + 1} of {total}" if total > 1
-                     else f"Asking {m['name']} for your image")
-            job.update(i / total, label)
-            final = online.generate(model_id, full, _dir("image") / f"{cid}.png", aspect)
-            with Image.open(final) as im:
-                fw, fh = im.size
-            items.append(_save({"id": cid, "kind": "image", "prompt": prompt.strip(), "negative": "",
-                                "style": style, "aspect": aspect, "real": False, "quality": "online",
-                                "model": model_id, "model_name": m["name"], "online": True,
-                                "seed": None, "width": fw, "height": fh, "created": time.time(),
-                                "seconds": round(time.time() - t0, 1)}))
-            if isinstance(job.info, dict):
-                job.info["done"] = i + 1
             job.update((i + 1) / total, label)
     return {"items": items}
 

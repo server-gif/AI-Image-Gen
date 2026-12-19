@@ -27,7 +27,7 @@ from .engines.tts import tts
 from .engines.stt import LANGUAGES as STT_LANGUAGES, stt
 from .jobs import GPU_LOCK, jobs
 from .recipes import topic_to_short as t2s
-from . import online, timings, tools, updates
+from . import timings, tools, updates
 
 app = FastAPI(title=config.APP_NAME, version=config.APP_VERSION)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -61,6 +61,8 @@ def shutdown(request: Request) -> dict:
 @app.on_event("startup")
 def _start_update_checks() -> None:
     updates.start_background()
+    # v1.0.5 briefly offered paid online image models; delete any API key saved then (the app is free-only)
+    (config.DATA / "online_keys.json").unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- updates
@@ -330,8 +332,7 @@ def tool_options() -> dict:
     def models(category: str, engine) -> list[dict]:
         return [{"id": c.id, "name": c.name, "i2v": bool(c.meta.get("i2v")), "arch": c.meta.get("arch")}
                 for c in catalog.installed(category)]
-    return {"image_models": models("image", image_engine), "online_image_models": online.models_for_ui(),
-            "video_models": models("video", video_engine),
+    return {"image_models": models("image", image_engine), "video_models": models("video", video_engine),
             "active": {"image": _active(image_engine), "video": _active(video_engine)},
             "styles": list(t2s.STYLES), "video_quality": config.load_settings().get("video_quality", "fast")}
 
@@ -357,29 +358,13 @@ def tool_image(req: ImageRequest) -> dict:
     if not prompts:
         raise HTTPException(422, "Describe the picture (at least 2 characters).")
     title = f"Image: {prompts[0][:50]}" if len(prompts) == 1 else f"{len(prompts)} images: {prompts[0][:40]}…"
-    is_online = online.is_online(req.model)
-    if is_online and not online.has_key(online.MODELS[req.model]["provider"]):
-        raise HTTPException(409, f"Add your API key to use {online.MODELS[req.model]['name']}.")
     # info: what the Image page needs to show this request's pictures as placeholders until they are painted
     job = jobs.submit("image", title,
                       lambda j: tools.make_images(j, prompts, req.negative, req.model, req.aspect, req.style,
                                                   req.count, req.seed, req.real, req.quality),
-                      gpu=not is_online,     # online pictures don't wait behind pictures painting on this PC
                       info={"prompts": prompts, "count": req.count, "aspect": req.aspect,
                             "total": len(prompts) * req.count, "done": 0})
     return job.to_dict()
-
-
-class OnlineKey(BaseModel):
-    provider: str = Field(pattern="^(google|meta)$")
-    key: str = Field("", max_length=500)
-
-
-@app.put("/api/online/key")
-def online_key(req: OnlineKey) -> dict:
-    """Save (or, with an empty key, remove) an online provider's API key. The key is never sent back."""
-    online.set_key(req.provider, req.key)
-    return {"provider": req.provider, "ready": online.has_key(req.provider)}
 
 
 class VideoRequest(BaseModel):

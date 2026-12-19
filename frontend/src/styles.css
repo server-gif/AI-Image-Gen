@@ -486,9 +486,3 @@ details.adv[open] summary::before { transform: rotate(90deg); }
   .setup-items li .bar, .setup-items li .setup-item-state { grid-column: 2; }
   .setup-item-act { grid-column: 3; grid-row: 1; }
 }
-
-/* Image page: the note shown when an online (Google / Meta) model is picked */
-.online-note { border: 1px solid rgba(251, 191, 36, .35); background: var(--warn-soft); border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; }
-.online-note p { margin: 0; }
-.online-note svg { vertical-align: -2px; }
-.online-note .row input { flex: 1; min-width: 0; }
