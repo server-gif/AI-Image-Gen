@@ -89,7 +89,7 @@ export type MusicOption = { id: string; label: string };
 export type Creation = {
   id: string; kind: "image" | "video" | "voice" | "transcript"; url: string; thumb?: string; created: number; seconds?: number;
   prompt?: string; negative?: string; style?: string; aspect?: string; model?: string; model_name?: string;
-  seed?: number; width?: number; height?: number; image?: string | null; duration?: number; quality?: string; real?: boolean;
+  seed?: number | null; width?: number; height?: number; image?: string | null; duration?: number; quality?: string; real?: boolean;
   text?: string; voice?: string; voice_name?: string; speed?: number;
   title?: string; segments?: Segment[]; language?: string; spoken?: string; language_name?: string; translate?: boolean;
   words?: number; audio?: string; srt?: string; vtt?: string;
@@ -100,8 +100,13 @@ export type TranscribeOptions = {
   active: string | null; languages: Record<string, string>; setup: string[]; gpu: boolean; gpu_engine_available: boolean;
 };
 export type ToolModel = { id: string; name: string; i2v: boolean; arch: string | null };
+/** An image model that runs on Google's or Meta's servers with the user's own API key (backend online.py). */
+export type OnlineModel = {
+  id: string; name: string; online: true; provider: "google" | "meta"; provider_name: string; price: string;
+  ready: boolean; key_url: string; key_help: string;
+};
 export type ToolOptions = {
-  image_models: ToolModel[]; video_models: ToolModel[]; active: { image: string | null; video: string | null };
+  image_models: ToolModel[]; online_image_models?: OnlineModel[]; video_models: ToolModel[]; active: { image: string | null; video: string | null };
   styles: string[]; video_quality: string;
 };
 export type MusicOptions = { moods: MusicOption[]; tracks: MusicOption[]; tone_mood: Record<string, string> };

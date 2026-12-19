@@ -23,6 +23,12 @@ installing a newer version or uninstalling the app doesn't delete them.
 
 - **Image**: describe a picture and your PC paints it. "Real photo" mode gives camera-like photos
   with a face detailer, and every picture can be upscaled 4× with Real-ESRGAN.
+- **Online image models (optional)**: Google's Nano Banana 3 and Meta's Muse Image 2 can be picked
+  in the Image page's model list. They need your own API key
+  ([Google AI Studio](https://aistudio.google.com/apikey), [dev.meta.ai](https://dev.meta.ai)), which is
+  billed per picture: neither API has a free tier. The key is kept only on your PC
+  (`data/online_keys.json`). With these models, the prompt is sent to Google or Meta. Everything
+  else stays on your PC.
 - **Video**: short AI clips from text or from a picture.
 - **Studio**: type a topic and get a finished vertical video with a script, voiceover, pictures or AI
   motion, captions and music.

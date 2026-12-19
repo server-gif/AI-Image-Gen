@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Clapperboard, Download, FolderOpen, ImagePlus, Loader2, RotateCcw, Trash2, Wand2, X } from "lucide-react";
+import { Clapperboard, Cloud, Download, ExternalLink, FolderOpen, ImagePlus, KeyRound, Loader2, RotateCcw, Trash2, Wand2, X } from "lucide-react";
 import { api, fmtAbout, post, save, store, type Creation, type Estimates, type Job, type ToolOptions } from "../api";
 import { PageLoading, Segmented, ago, ctrlEnter, fmtSecs } from "../components/ToolKit";
 import { STYLES } from "./Studio";
@@ -50,8 +50,13 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
   useEffect(() => save("aiimagegen.imageForm", form), [form]);
 
   const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }));
-  const model = form.model && opts?.image_models.some((m) => m.id === form.model) ? form.model : opts?.active.image || "";
-  const canCreate = form.prompt.trim().length >= 2 && !!model;
+  const [keyText, setKeyText] = useState("");
+  const onlineModels = opts?.online_image_models ?? [];
+  const local = opts?.image_models ?? [];
+  const model = form.model && (local.some((m) => m.id === form.model) || onlineModels.some((m) => m.id === form.model))
+    ? form.model : opts?.active.image || local[0]?.id || onlineModels[0]?.id || "";
+  const online = onlineModels.find((m) => m.id === model);       // picked an online model (Google / Meta)
+  const canCreate = form.prompt.trim().length >= 2 && !!model && (!online || online.ready);
   const perPicture = form.quality === "fast" ? est?.picture_fast_s : est?.picture_s;
   const waiting = queue.reduce((n, j) => n + Math.max(0, ((j.info as ImageInfo)?.total ?? 1) - ((j.info as ImageInfo)?.done ?? 0)), 0);
 
@@ -87,11 +92,23 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
     try {
       const j = await post<Job>("/api/tools/image", {
         prompt: form.prompt.trim(), negative: form.negative, model, aspect: form.aspect, style: form.style,
-        count: form.count, seed: form.seed.trim() ? Number(form.seed) : -1, real: form.real, quality: form.quality,
+        count: form.count, seed: form.seed.trim() ? Number(form.seed) : -1, real: form.real && !online, quality: form.quality,
       });
       seen.current.set(j.id, 0);
       setQueue((q) => [j, ...q]);
       set({ prompt: "" });          // ready for the next idea while this one is painted
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+
+  async function saveKey(key: string) {
+    if (!online) return;
+    setError(null);
+    try {
+      await api("/api/online/key", { method: "PUT", body: JSON.stringify({ provider: online.provider, key }) });
+      setKeyText("");
+      setOpts(await api<ToolOptions>("/api/tools/options"));
     } catch (e: any) {
       setError(e.message);
     }
@@ -107,10 +124,11 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
   }
 
   const reuse = (c: Creation) => set({ prompt: c.prompt || "", negative: c.negative || "", model: c.model || "",
-    aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true });
+    aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true,
+    ...(c.quality === "fast" || c.quality === "best" ? { quality: c.quality } : {}) });
 
   if (!opts) return <PageLoading title="Image" subtitle="Describe a picture and your PC paints it. Nothing leaves your computer." error={error} />;
-  if (!opts.image_models.length) {
+  if (!local.length && !onlineModels.length) {
     return (
       <div className="page">
         <header className="page-head"><h1>Image</h1></header>
@@ -128,7 +146,9 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
     <div className="page wide">
       <header className="page-head">
         <h1>Image</h1>
-        <p className="muted">Describe a picture and your PC paints it. Nothing leaves your computer.</p>
+        <p className="muted">{online
+          ? `Describe a picture and ${online.provider_name} makes it online with your API key.`
+          : "Describe a picture and your PC paints it. Nothing leaves your computer."}</p>
       </header>
       {error && <div className="banner error"><span>{error}</span><button className="icon-btn" onClick={() => setError(null)}><X size={16} /></button></div>}
 
@@ -146,8 +166,41 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
 
           <label className="lbl">Model</label>
           <select value={model} onChange={(e) => set({ model: e.target.value })}>
-            {opts?.image_models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            {local.length > 0 && (
+              <optgroup label="On this PC (free, private)">
+                {local.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </optgroup>
+            )}
+            {onlineModels.length > 0 && (
+              <optgroup label="Online (your API key, paid per picture)">
+                {onlineModels.map((m) => <option key={m.id} value={m.id}>{m.name}{m.ready ? "" : " · add key"}</option>)}
+              </optgroup>
+            )}
           </select>
+          {!local.length && (
+            <p className="muted tiny">No image model on this PC yet. <button className="link" onClick={goModels}>Download one in Models</button> to paint for free, offline.</p>
+          )}
+          {online && (
+            <div className="online-note">
+              <p className="tiny"><Cloud size={13} /> Your prompt is sent to {online.provider_name} and the picture is made on their
+                servers, billed to your API key ({online.price}). The API has no free tier: the free pictures in
+                the {online.provider === "google" ? "Gemini app" : "Meta AI app"} don't apply here.</p>
+              {online.ready ? (
+                <p className="tiny row wrap"><KeyRound size={13} /> {online.provider_name} API key saved on this PC.
+                  <button className="link" onClick={() => { if (confirm(`Remove your ${online.provider_name} API key from this PC?`)) saveKey(""); }}>Remove key</button></p>
+              ) : (
+                <>
+                  <label className="lbl">{online.provider_name} API key</label>
+                  <div className="row">
+                    <input type="password" value={keyText} placeholder="Paste your API key" autoComplete="off"
+                      onChange={(e) => setKeyText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && keyText.trim()) saveKey(keyText); }} />
+                    <button className="btn small" disabled={!keyText.trim()} onClick={() => saveKey(keyText)}>Save</button>
+                  </div>
+                  <p className="muted tiny">{online.key_help}. <a href={online.key_url} target="_blank" rel="noreferrer">Get a key <ExternalLink size={11} /></a> · kept only on this PC.</p>
+                </>
+              )}
+            </div>
+          )}
 
           <label className="lbl">Shape</label>
           <Segmented value={form.aspect} onChange={(aspect) => set({ aspect })}
@@ -165,6 +218,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
             ))}
           </div>
 
+          {!online && <>
           <label className="toggle">
             <input type="checkbox" disabled={NON_PHOTO.includes(form.style)}
               checked={form.real && !NON_PHOTO.includes(form.style)} onChange={(e) => set({ real: e.target.checked })} />
@@ -186,24 +240,26 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
               ? "Skips the slow extras (face touch-up, full-detail decoding). Several times quicker on PCs without a graphics card."
               : "Adds a face touch-up and full-detail decoding. Slower, best for portraits."}
           </p>
+          </>}
 
           <label className="lbl">How many</label>
           <Segmented value={form.count} onChange={(count) => set({ count })} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"]]} />
 
-          <details className="adv">
+          {!online && <details className="adv">
             <summary className="lbl">Advanced</summary>
             <label className="lbl">Avoid (negative prompt)</label>
             <textarea rows={2} value={form.negative} placeholder="Leave empty for a sensible default" onChange={(e) => set({ negative: e.target.value })} />
             <label className="lbl">Seed (same seed + prompt = same image)</label>
             <input value={form.seed} placeholder="Random" inputMode="numeric" onChange={(e) => set({ seed: e.target.value.replace(/[^0-9]/g, "") })} />
-          </details>
+          </details>}
 
           <button className="btn primary big full" disabled={!canCreate} onClick={generate} title="Ctrl+Enter">
             <Wand2 size={18} /> Create {form.count > 1 ? `${form.count} images` : "image"}
           </button>
           {waiting > 0 && (
             <p className="muted tiny">
-              {waiting} picture{waiting > 1 ? "s" : ""} in line. Add more prompts any time: they are painted one after another.
+              {waiting} picture{waiting > 1 ? "s" : ""} in line. Add more prompts any time: they are painted one after another
+              (online pictures don't wait for the ones painting on this PC).
             </p>
           )}
           {perPicture != null && model === opts?.active.image && (
@@ -234,7 +290,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
                       {current ? (
                         <div className="pending-state">
                           <Loader2 size={20} className="spin" />
-                          <span className="small">{j.stage.startsWith("Getting") ? j.stage : `Painting… ${Math.round(now * 100)}%`}</span>
+                          <span className="small">{j.stage.startsWith("Getting") || j.stage.startsWith("Asking") ? j.stage : `Painting… ${Math.round(now * 100)}%`}</span>
                           <div className="bar"><div style={{ width: `${Math.round(now * 100)}%` }} /></div>
                         </div>
                       ) : <div className="pending-state"><span className="small muted">Waiting in line</span></div>}
@@ -276,7 +332,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
           <img src={open.url} alt={open.prompt} onClick={(e) => e.stopPropagation()} />
           <div className="lightbox-bar" onClick={(e) => e.stopPropagation()}>
             <span className="small">{open.prompt}</span>
-            <span className="muted tiny">{open.width}×{open.height} · seed {open.seed}</span>
+            <span className="muted tiny">{open.width}×{open.height}{open.seed != null ? ` · seed ${open.seed}` : ` · ${open.model_name}`}</span>
             <a className="btn small" href={open.url} download={`ai-image-generator-${open.id}.png`}><Download size={14} /> Download</a>
             {canAnimate && <button className="btn small" onClick={() => onAnimate(`image:${open.id}`)}><Clapperboard size={14} /> Animate</button>}
             <button className="icon-btn" onClick={() => setOpen(null)}><X size={16} /></button>
