@@ -486,3 +486,8 @@ details.adv[open] summary::before { transform: rotate(90deg); }
   .setup-items li .bar, .setup-items li .setup-item-state { grid-column: 2; }
   .setup-item-act { grid-column: 3; grid-row: 1; }
 }
+
+/* Image page: the prompt's character count under the box */
+.prompt-count { margin: 4px 0 2px; gap: 8px; }
+.prompt-count .tiny:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.warn-text { color: var(--warn); font-weight: 600; }

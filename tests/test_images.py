@@ -102,5 +102,16 @@ class FullSpeed(unittest.TestCase):
         config.full_speed(mock.MagicMock(_handle=0))  # a bad handle is ignored, not an error
 
 
+class PromptLimit(unittest.TestCase):
+    def test_long_prompts_are_refused(self):
+        from pydantic import ValidationError
+        from app.main import PROMPT_MAX, ImageRequest
+        self.assertEqual(PROMPT_MAX, 300)
+        ImageRequest(prompt="a" * PROMPT_MAX)
+        for bad in ({"prompt": "a" * (PROMPT_MAX + 1)}, {"prompts": ["a" * (PROMPT_MAX + 1)]}):
+            with self.assertRaises(ValidationError):
+                ImageRequest(**bad)
+
+
 if __name__ == "__main__":
     unittest.main()

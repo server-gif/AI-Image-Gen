@@ -14,6 +14,9 @@ const EMPTY: Form = {
 };
 /** What the backend attaches to an image job (see /api/tools/image). */
 type ImageInfo = { prompts?: string[]; count?: number; aspect?: string; total?: number; done?: number };
+// Image models read only the first ~75 words of a prompt (CLIP's 77 tokens); 300 characters fits in that,
+// so everything the person writes is really used. Same limit in the backend (main.py PROMPT_MAX).
+const PROMPT_MAX = 300;
 const RATIO: Record<string, string> = { portrait: "9 / 16", square: "1 / 1", landscape: "16 / 9" };
 const isActive = (j: Job) => j.kind === "image" && (j.status === "queued" || j.status === "running");
 // Real photo mode doesn't apply to these (they are meant to look drawn or rendered)
@@ -106,7 +109,7 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
     load();
   }
 
-  const reuse = (c: Creation) => set({ prompt: c.prompt || "", negative: c.negative || "", model: c.model || "",
+  const reuse = (c: Creation) => set({ prompt: (c.prompt || "").slice(0, PROMPT_MAX), negative: c.negative || "", model: c.model || "",
     aspect: c.aspect || "portrait", style: c.style || "none", seed: String(c.seed ?? ""), real: c.real ?? true });
 
   if (!opts) return <PageLoading title="Image" subtitle="Describe a picture and your PC paints it. Nothing leaves your computer." error={error} />;
@@ -135,9 +138,20 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
       <div className="tool">
         <aside className="card tool-form">
           <label className="lbl">Describe the image</label>
-          <textarea rows={5} value={form.prompt} placeholder="e.g. A tea garden in Assam at sunrise, mist over the hills"
-            onChange={(e) => set({ prompt: e.target.value })}
+          <textarea rows={5} value={form.prompt} maxLength={PROMPT_MAX}
+            placeholder="e.g. A tea garden in Assam at sunrise, mist over the hills"
+            onChange={(e) => set({ prompt: e.target.value.slice(0, PROMPT_MAX) })}
             onKeyDown={ctrlEnter(generate, canCreate)} />
+          <div className="row between prompt-count">
+            <span className="muted tiny">
+              {form.prompt.length >= PROMPT_MAX
+                ? "Limit reached. Keep it short: what, where, light."
+                : "Short works best: the subject, the place, the light."}
+            </span>
+            <span className={`tiny ${form.prompt.length >= PROMPT_MAX ? "warn-text" : form.prompt.length > PROMPT_MAX * 0.85 ? "" : "muted"}`}>
+              {form.prompt.length} / {PROMPT_MAX}
+            </span>
+          </div>
           {!form.prompt && (
             <div className="chips tight">
               {IDEAS.map((i) => <button key={i} className="chip" onClick={() => set({ prompt: i })}>{i.split(",")[0]}</button>)}

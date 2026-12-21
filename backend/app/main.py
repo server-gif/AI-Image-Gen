@@ -337,11 +337,16 @@ def tool_options() -> dict:
             "styles": list(t2s.STYLES), "video_quality": config.load_settings().get("video_quality", "fast")}
 
 
+# Image models read only the first ~75 words of a prompt (CLIP's 77 tokens): 300 characters fits.
+# The Image page has the same limit (ImageTool.tsx PROMPT_MAX).
+PROMPT_MAX = 300
+
+
 class ImageRequest(BaseModel):
-    prompt: str = Field("", max_length=2000)
+    prompt: str = Field("", max_length=PROMPT_MAX)
     # Several prompts at once: one job paints them one after another (on one GPU/CPU that is fastest);
     # every picture is saved as soon as it is done.
-    prompts: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=50)
+    prompts: list[Annotated[str, Field(max_length=PROMPT_MAX)]] = Field(default_factory=list, max_length=50)
     negative: str = Field("", max_length=1000)
     model: str | None = None
     aspect: str = Field("portrait", pattern="^(portrait|square|landscape)$")
