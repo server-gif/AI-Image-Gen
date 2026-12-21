@@ -215,6 +215,12 @@ export default function ImageTool({ goModels, onAnimate, canAnimate }: {
           <button className="btn primary big full" disabled={!canCreate} onClick={generate} title="Ctrl+Enter">
             <Wand2 size={18} /> Create {form.count > 1 ? `${form.count} images` : "image"}
           </button>
+          {form.seed.trim() && (
+            <p className="muted tiny">
+              Fixed seed {form.seed}: every picture starts from the same noise, so different prompts can look
+              alike. <button className="link" onClick={() => set({ seed: "" })}>Use random</button>
+            </p>
+          )}
           {waiting > 0 && (
             <p className="muted tiny">
               {waiting} picture{waiting > 1 ? "s" : ""} in line. Add more prompts any time: they are painted one after another.

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .. import catalog, config, hardware, realism, timings, upscale
+from .. import catalog, config, hardware, realism, safety, timings, upscale
 
 # Pictures smaller than this (longest side) are upscaled 2x with Real-ESRGAN: 384x704 -> 768x1408 in ~11 s
 # on an i5-4590. SDXL/Flux pictures (1024+) are already sharp and stay as painted.
@@ -100,6 +100,7 @@ class ImageEngine:
         `quality` "fast" skips the slow extras (face touch-up, full-size decoder, guidance 1.5 on CPU):
         on a 4-core CPU a Real photo takes about a third of the time, still with the photo prompts."""
         fast = quality == "fast"
+        prompt, negative = safety.apply(prompt, negative)    # what was asked for, clothed: every picture
         hw = hardware.detect()
         exe, backend = catalog.engine_exe("image", hw["backend"])
         comp = catalog.get(model_id or self.default_model())
@@ -147,9 +148,10 @@ class ImageEngine:
                    "--steps", str(CPU_FAST_STEPS if init is None else 8)]
             if tiny_decoder:
                 cmd += ["--taesd", str(TAESD)]
-            # Guidance 1 ignores the negative prompt. Real photo mode needs it (it removes the plastic,
-            # doll-like AI look), so it uses 1.5: measured ~1.8x slower on CPU, clearly more natural faces.
-            cmd += ["--cfg-scale", "1.5", "-n", negative] if real and negative else ["--cfg-scale", "1"]
+            # Guidance 1 ignores the negative prompt, and with it the no-nudity words (safety.py) and the
+            # Real photo look fixes. So always 1.5: ~1.5x slower on CPU, but at guidance 1 Realistic Vision
+            # painted nude people for prompts without any people (tested).
+            cmd += ["--cfg-scale", "1.5", "-n", negative] if negative else ["--cfg-scale", "1"]
         else:
             cmd = [str(exe), *model_args(comp), "-p", prompt, "-W", str(width), "-H", str(height),
                    "--steps", str(steps or m["steps"]), "--cfg-scale", str(cfg or m["cfg"]),
@@ -300,8 +302,9 @@ class VideoEngine:
         tae = next((f for f in comp.files if f.role == "tae"), None)
         fast = (config.load_settings().get("video_quality", "fast") == "fast" and tae is not None
                 and (config.DATA / tae.dest).exists())
+        prompt, negative = safety.apply(prompt, WAN_NEGATIVE)   # what was asked for, clothed: every clip
         cmd = [str(exe), "-M", "vid_gen", *model_args(comp, skip=() if fast else ("tae",)),
-               "-p", prompt, "-n", WAN_NEGATIVE,
+               "-p", prompt, "-n", negative,
                "-W", str(width or m["width"]), "-H", str(height or m["height"]), "--video-frames", str(m["frames"]),
                "--fps", str(m["fps"]), "--steps", str(m["steps"]), "--cfg-scale", str(m["cfg"]),
                "--sampling-method", "euler", "--flow-shift", str(m["flow_shift"]), "-s", str(seed),

@@ -88,7 +88,9 @@ class FastQuality(unittest.TestCase):
                 mock.patch.object(eng, "_fix_faces") as faces:
             eng.generate("p", Path("x.png"), negative="n", model_id=comp.id, real=True, quality="fast")
             self.assertIn("--taesd", calls[-1])
-            self.assertEqual(calls[-1][calls[-1].index("--cfg-scale") + 1], "1")
+            # guidance 1.5 even in fast mode: at 1 the negative prompt (no-nudity words) is ignored
+            self.assertEqual(calls[-1][calls[-1].index("--cfg-scale") + 1], "1.5")
+            self.assertTrue(calls[-1][calls[-1].index("-n") + 1].startswith("nude, naked, nsfw"))
             faces.assert_not_called()
             eng.generate("p", Path("x.png"), negative="n", model_id=comp.id, real=True, quality="best")
             self.assertNotIn("--taesd", calls[-1])

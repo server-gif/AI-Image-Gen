@@ -1,7 +1,7 @@
 """"Real photo" mode: pictures that look like camera photos of real people, not AI renders.
 
 Four parts, used with any image model:
-  1. a photographic prompt (real camera and lens, natural skin texture, unretouched),
+  1. a photographic prompt (real camera and lens, unretouched; skin texture only when people are asked for),
   2. a negative prompt against the typical AI look (plastic/airbrushed skin, CGI, doll faces) and the
      typical AI mistakes (distorted faces, odd eyes, wrong body proportions),
   3. a face detailer: every face is found (YuNet, ~230 KB) and repainted lightly at 512x512, where SD 1.5
@@ -18,11 +18,17 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from . import config
+from . import config, safety
 
+# Camera, lens, film and "candid" words describe portraits: Realistic Vision and similar models answer
+# them with a person (often unclothed), whatever the prompt says. So they are only for prompts about people;
+# scenes, products and designs get neutral photo words (tested: a banner prompt then paints a banner).
 REAL_PROMPT = ("RAW candid photo, shot on Canon EOS R5, 50mm lens, Kodak Portra 400 colors, natural light, "
-               "realistic skin texture with visible pores and small imperfections, natural hair strands, "
                "muted true-to-life colors, unretouched, documentary photography")
+SCENE_PROMPT = "photograph, natural light, true-to-life colors, unretouched"
+# Only for prompts about people: added to a banner, a street or a product, skin words make the model
+# paint a person (often unclothed) instead of what was asked for.
+PERSON_PROMPT = "realistic skin texture with visible pores and small imperfections, natural hair strands"
 
 REAL_NEGATIVE = ("3d render, cgi, cartoon, anime, illustration, painting, digital art, doll, wax figure, "
                  "hyperrealistic, glamour, plastic skin, airbrushed, smooth skin, porcelain skin, beauty filter, "
@@ -59,7 +65,8 @@ def applies(style: str, real: bool) -> bool:
 def enhance(prompt: str, negative: str) -> tuple[str, str]:
     """Prompt and negative prompt for Real photo mode (the person's own negative words are kept)."""
     prompt = clean_prompt(prompt)
-    prompt = f"{prompt}, {REAL_PROMPT}" if prompt else REAL_PROMPT
+    real = f"{REAL_PROMPT}, {PERSON_PROMPT}" if safety.mentions_person(prompt) else SCENE_PROMPT
+    prompt = f"{prompt}, {real}" if prompt else real
     negative = f"{negative.strip()}, {REAL_NEGATIVE}" if negative.strip() else REAL_NEGATIVE
     return prompt, negative
 
