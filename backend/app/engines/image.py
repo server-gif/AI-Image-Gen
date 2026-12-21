@@ -126,7 +126,7 @@ class ImageEngine:
         if faces:
             self._fix_faces(exe, comp, backend, hw, path, prompt, negative, seed, steps, cfg,
                             sub(paint_end, face_end), is_cancelled)
-        if hires:   # before the photo finish: the upscaler would smooth the film grain away
+        if hires:   # before the photo finish, so its sharpening applies to the final size
             upscale.upscale(path, path, UPSCALE_FACTOR, sub(face_end, 1.0), is_cancelled,
                             strength=realism.UPSCALE_STRENGTH if real else 1.0)
         if real:

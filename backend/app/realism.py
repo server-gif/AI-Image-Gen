@@ -6,13 +6,12 @@ Four parts, used with any image model:
      typical AI mistakes (distorted faces, odd eyes, wrong body proportions),
   3. a face detailer: every face is found (YuNet, ~230 KB) and repainted lightly at 512x512, where SD 1.5
      draws eyes, skin and lips well, instead of at the ~90 px a face gets in a full-body picture,
-  4. a light photo finish: fine film grain and gentle sharpening, which breaks up the over-smooth
-     surfaces that give AI pictures away.
+  4. a light photo finish: calmer colours, a soft vignette and gentle sharpening (no grain: it
+     showed up as noise dots).
 Skipped for the illustration styles (anime, 3D cartoon, watercolor, comic).
 """
 from __future__ import annotations
 
-import io
 import re
 from pathlib import Path
 
@@ -40,7 +39,7 @@ _AI_BOOSTERS = re.compile(
     r"octane(?: render)?|unreal engine|award[- ]winning|trending on artstation|sharp focus|"
     r"(?:not|doesn'?t look) (?:ai|AI)[- ]generated)\b", re.I)
 
-UPSCALE_STRENGTH = 0.5   # half Real-ESRGAN, half plain enlargement: sharp but keeps real texture (tested)
+UPSCALE_STRENGTH = 0.85  # mostly Real-ESRGAN: 0.5 (half plain enlargement) left pictures blurry (tested)
 
 FACE_PROMPT = ("natural eyes with clear irises, realistic skin texture with pores, natural lips, in focus")
 
@@ -132,46 +131,16 @@ def paste_face(path: Path, box: tuple[int, int, int, int], face: Path) -> None:
 
 # ---------------------------------------------------------------- finish
 def photo_finish(path: Path, seed: int = 0) -> None:
-    """What a camera does to a picture and Stable Diffusion doesn't, in place:
-    tone (less saturation and contrast than SD's vivid output), lens (vignette, a trace of chromatic
-    aberration), sensor grain (fine + clumped, stronger in shadows) and the camera's own JPEG compression."""
-    im = Image.open(path).convert("RGB").filter(ImageFilter.UnsharpMask(radius=1.6, percent=60, threshold=2))
+    """A light camera-like finish, in place: slightly calmer colours than SD's vivid output, a soft lens
+    vignette and a gentle sharpen. No film grain, colour fringing or JPEG recompression: on the small
+    pictures a CPU paints, those showed up as noise dots and blur ("blurry, dotted" pictures)."""
+    im = Image.open(path).convert("RGB")
     a = np.asarray(im, dtype=np.float32) / 255.0
     H, W = a.shape[:2]
-    # 1. tone: SD pictures average ~50% saturation; camera photos are well below
     luma = (a @ np.array([0.299, 0.587, 0.114], dtype=np.float32))[..., None]
-    a = luma + (a - luma) * 0.82
-    a = 0.5 + (a - 0.5) * 0.95
-    a = a * 0.98 + 0.008                         # slightly lifted blacks, softer highlights
-    # 2. lens vignette
+    a = luma + (a - luma) * 0.92                 # a little less saturated than SD's output
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     r2 = ((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2
-    a *= (1.0 - 0.05 * r2)[..., None]
-    # 3. grain: fine + clumped (real grain isn't single-pixel noise), more in the shadows, a little colour
-    rng = np.random.default_rng(seed)
-    fine = rng.normal(0, 1, (H, W)).astype(np.float32)
-    clump = _blur(rng.normal(0, 1, (H, W)).astype(np.float32), 1.2)
-    clump /= clump.std() + 1e-6
-    a += ((0.015 * fine + 0.011 * clump) * (1.25 - 0.5 * luma[..., 0]))[..., None]
-    a += rng.normal(0, 0.003, a.shape).astype(np.float32)
+    a *= (1.0 - 0.03 * r2)[..., None]            # soft lens vignette
     out = Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
-    # 4. chromatic aberration: red channel 0.15% larger than green and blue
-    r, g, b = out.split()
-    big = r.resize((round(W * 1.0015), round(H * 1.0015)), Image.BICUBIC)
-    left, top = (big.width - W) // 2, (big.height - H) // 2
-    out = Image.merge("RGB", (big.crop((left, top, left + W, top + H)), g, b))
-    # 5. camera JPEG (kept as PNG on disk, like the app's other pictures)
-    buf = io.BytesIO()
-    out.save(buf, "JPEG", quality=90, subsampling=0)
-    buf.seek(0)
-    Image.open(buf).convert("RGB").save(path)
-
-
-def _blur(a: np.ndarray, sigma: float) -> np.ndarray:
-    try:
-        import cv2
-        return cv2.GaussianBlur(a, (0, 0), sigma)
-    except ImportError:                          # PIL can blur 8-bit images only
-        lo, hi = float(a.min()), float(a.max())
-        u8 = Image.fromarray(((a - lo) / (hi - lo + 1e-6) * 255).astype(np.uint8))
-        return np.asarray(u8.filter(ImageFilter.GaussianBlur(sigma)), dtype=np.float32) / 255 * (hi - lo) + lo
+    out.filter(ImageFilter.UnsharpMask(radius=1.2, percent=70, threshold=3)).save(path)

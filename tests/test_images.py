@@ -113,5 +113,22 @@ class PromptLimit(unittest.TestCase):
                 ImageRequest(**bad)
 
 
+class CleanFinish(unittest.TestCase):
+    def test_no_noise_dots(self):
+        """The photo finish must not add grain: it showed up as dots on CPU pictures."""
+        import tempfile
+        import numpy as np
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "flat.png"
+            Image.new("RGB", (256, 256), (128, 128, 128)).save(path)
+            realism.photo_finish(path, seed=7)
+            centre = np.asarray(Image.open(path), dtype=np.float32)[96:160, 96:160]
+            self.assertLess(centre.std(), 0.6)
+
+    def test_mostly_ai_upscaling(self):
+        self.assertGreaterEqual(realism.UPSCALE_STRENGTH, 0.8)
+
+
 if __name__ == "__main__":
     unittest.main()
