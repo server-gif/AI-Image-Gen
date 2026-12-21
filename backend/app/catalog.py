@@ -413,6 +413,29 @@ CATALOG: list[Component] = [
               "FLUX Kommunity License", tags=["New", "High quality"],
               meta={"arch": "flux3", "width": 576, "height": 1024, "steps": 16, "cfg": 1.0,
                     "sampler": "euler", "vram_mb": 6500}),
+    Component("img-flux2-klein4b", "model", "image", "FLUX.2 Klein 4B",
+              "Black Forest Labs' small, fast FLUX.2 model: sharp pictures that follow the prompt closely, in "
+              "4 steps. Apache 2.0: free, also for commercial use. Best with a 6 GB GPU; works on 4 GB with part "
+              "kept in RAM. Without a graphics card a picture takes about 9 minutes on a 4-core PC. Shares the Qwen3 4B "
+              "text model with Z-Image Turbo.",
+              [FileSpec(_hf("unsloth/FLUX.2-klein-4B-GGUF", "flux-2-klein-4b-Q4_K_M.gguf"),
+                        "models/image/flux-2-klein-4b-Q4_K_M.gguf", 2604, role="diffusion"),
+               _FLUX2_VAE, dataclasses.replace(_QWEN3_4B, role="llm")],
+              "Apache-2.0", tags=["New", "Free for any use", "Fast"],
+              meta={"arch": "flux2", "width": 576, "height": 1024, "steps": 4, "cfg": 1.0,
+                    "sampler": "euler", "vram_mb": 5000}),
+    Component("img-ernie-image-turbo", "model", "image", "ERNIE-Image Turbo",
+              "Baidu's 2026 open model in an 8-step version: detailed, realistic pictures and clean text "
+              "inside images (signs, posters). Apache 2.0: free, also for commercial use. Large: best with an "
+              "8 GB+ GPU; works on smaller ones with part kept in RAM (slower).",
+              [FileSpec(_hf("unsloth/ERNIE-Image-Turbo-GGUF", "ernie-image-turbo-Q4_K_M.gguf"),
+                        "models/image/ernie-image-turbo-Q4_K_M.gguf", 5019, role="diffusion"),
+               _FLUX2_VAE,
+               FileSpec(_hf("unsloth/Ministral-3-3B-Instruct-2512-GGUF", "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"),
+                        "models/encoders/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", 2146, role="llm")],
+              "Apache-2.0", tags=["New", "Free for any use", "Text in images"],
+              meta={"arch": "ernie-image", "width": 576, "height": 1024, "steps": 8, "cfg": 1.0,
+                    "sampler": "euler", "vram_mb": 8000}),
     Component("img-qwen-image21-turbo", "model", "image", "Qwen-Image 2.1 Turbo",
               "Qwen's 2026 image model in an 8-step version: excellent at scenes with several people and at "
               "writing text in pictures, including Chinese. Large: best with a 10–12 GB GPU. Research license: "

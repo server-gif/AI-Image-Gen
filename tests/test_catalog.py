@@ -116,6 +116,17 @@ class CatalogEntries(unittest.TestCase):
         self.assertIn("--sigmas", catalog.get("img-qwen-image21-turbo").meta["extra"])
         self.assertNotIn("layers", catalog.get("llm-gemma4-e2b").meta, "Gemma 4 is fitted by llama.cpp")
 
+    def test_free_2026_image_models(self):
+        """FLUX.2 Klein 4B and ERNIE-Image Turbo: Apache 2.0, and they share files the app already has."""
+        klein, ernie = catalog.get("img-flux2-klein4b"), catalog.get("img-ernie-image-turbo")
+        z, f3 = catalog.get("img-zimage-turbo"), catalog.get("img-flux3-klein")
+        for c in (klein, ernie):
+            self.assertEqual((c.category, c.license), ("image", "Apache-2.0"))
+            self.assertEqual({f.role for f in c.files}, {"diffusion", "vae", "llm"})
+        self.assertIn(catalog._QWEN3_4B.dest, {f.dest for f in z.files} & {f.dest for f in klein.files})
+        self.assertIn(catalog._FLUX2_VAE.dest, {f.dest for f in f3.files} & {f.dest for f in ernie.files})
+        self.assertEqual((klein.meta["steps"], ernie.meta["steps"]), (4, 8))
+
 
 class GraphicsNames(unittest.TestCase):
     def test_short_names(self):
